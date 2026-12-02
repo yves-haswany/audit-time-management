@@ -27,6 +27,7 @@ HEADERS = [
     "Hours Logged",
     "Job Description",
     "TenantID",
+    "CompanyID",
 ]
 
 
@@ -135,9 +136,13 @@ def log_start_time(
     subsubsection_name: str,
     login_time: str,
     tenant_id: int,
+    company_id: int,
 ) -> int:
 
     tenant_id = _validate_tenant_id(tenant_id)
+    company_id = int(company_id)
+    if company_id <= 0:
+        raise ValueError("A valid CompanyID is required.")
 
     dt = datetime.fromisoformat(login_time)
 
@@ -165,6 +170,7 @@ def log_start_time(
             "Hours Logged": "",
             "Job Description": "",
             "TenantID": tenant_id,
+            "CompanyID": company_id,
         }
 
         new_row = ws.max_row + 1
@@ -189,8 +195,12 @@ def log_end_time(
     hours_logged: float,
     job_desc: str,
     tenant_id: int,
+    company_id: int,
 ):
     tenant_id = _validate_tenant_id(tenant_id)
+    company_id = int(company_id)
+    if company_id <= 0:
+        raise ValueError("A valid CompanyID is required.")
 
     path = _log_file(tenant_id)
 
@@ -218,13 +228,21 @@ def log_end_time(
                 row=row_index,
                 column=positions["TenantID"],
             ).value
+            row_company = ws.cell(
+                row=row_index,
+                column=positions.get("CompanyID", 0),
+            ).value if positions.get("CompanyID") else None
 
             try:
                 same_record = int(record_value) == int(record_id)
             except (ValueError, TypeError):
                 same_record = False
 
-            if same_record and _tenant_matches(row_tenant, tenant_id):
+            if (
+                same_record
+                and _tenant_matches(row_tenant, tenant_id)
+                and _tenant_matches(row_company, company_id)
+            ):
                 ws.cell(
                     row=row_index,
                     column=positions["Sign Out Time"],
@@ -258,9 +276,13 @@ def get_filtered_logs_as_list(
     employees: Optional[list[str]] = None,
     all_logs: bool = False,
     tenant_id: int = None,
+    company_id: int = None,
 ) -> list[dict]:
 
     tenant_id = _validate_tenant_id(tenant_id)
+    if company_id is None or int(company_id) <= 0:
+        raise ValueError("A valid CompanyID is required for subsidiary-scoped logs.")
+    company_id = int(company_id)
     path = _log_file(tenant_id)
 
     if not path.exists():
@@ -272,7 +294,7 @@ def get_filtered_logs_as_list(
         ws = wb.active
         positions = _header_positions(ws)
 
-        if "TenantID" not in positions:
+        if "TenantID" not in positions or "CompanyID" not in positions:
             return []
 
         results = []
@@ -287,7 +309,10 @@ def get_filtered_logs_as_list(
                 "TenantID",
             )
 
+            company_value = _cell(row, positions, "CompanyID")
             if not _tenant_matches(tenant_value, tenant_id):
+                continue
+            if not _tenant_matches(company_value, company_id):
                 continue
 
             employee = _cell(
@@ -323,6 +348,7 @@ def get_filtered_logs_as_list(
 def export_user_logs_to_bytes(
     employees: list[str],
     tenant_id: int = None,
+    company_id: int = None,
 ) -> bytes:
 
     tenant_id = _validate_tenant_id(tenant_id)
@@ -331,6 +357,7 @@ def export_user_logs_to_bytes(
         employees=employees,
         all_logs=False,
         tenant_id=tenant_id,
+        company_id=company_id,
     )
 
     new_wb = Workbook()

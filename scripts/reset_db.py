@@ -1,24 +1,12 @@
-"""Delete the SQLite DB and re-import from the Excel files."""
-import sys
-from pathlib import Path
+"""Disabled destructive legacy database reset utility.
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from config import DB_PATH            # noqa: E402
-from core.database import init_db     # noqa: E402
-from services.importer import load_data  # noqa: E402
-
+This script must not delete or recreate a database in the tenant-based
+company architecture. It is retained only to provide a clear failure
+message for any obsolete invocation.
+"""
 
 def main() -> None:
-    if DB_PATH.exists():
-        DB_PATH.unlink()
-        print(f"[reset] deleted {DB_PATH}")
-    init_db()
-    report: list = []
-    load_data(report)
-    for lvl, who, msg in report:
-        print(f"[import] {lvl:5} {who:40} {msg}")
-    print("[reset] done")
+    raise RuntimeError("legacy database reset script is disabled")
 
 
 if __name__ == "__main__":

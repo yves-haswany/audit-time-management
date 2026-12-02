@@ -32,26 +32,63 @@ def get_active_task(user=Depends(current_user)):
     try:
         row = c.execute(
             """
-            SELECT ws.LoginTime, t.*
+            SELECT
+                ws.SessionID AS SessionID,
+                ws.LoginTime AS LoginTime,
+                ws.MissionID AS WorkSessionMissionID,
+                ws.TaskID AS WorkSessionTaskID,
+                m.MissionID AS MissionID,
+                m.CustomerName AS CustomerName,
+                m.IDHonorary AS IDHonorary,
+                s.ServiceName AS Service,
+                t.TaskID AS TaskID,
+                t.TaskName AS TaskName,
+                t.TaskDescription AS TaskDescription,
+                t.AllocatedHours AS AllocatedHours
             FROM WorkSession ws
-            JOIN MissionTask t
+            LEFT JOIN MissionTask t
                 ON t.TaskID = ws.TaskID
+               AND t.CompanyID = ws.CompanyID
             JOIN Mission m
-                ON m.MissionID = t.MissionID
+                ON m.MissionID = COALESCE(
+                    ws.MissionID,
+                    t.MissionID
+                )
+               AND m.TenantID = ?
+               AND m.CompanyID = ws.CompanyID
+            LEFT JOIN Service s
+                ON s.ServiceID = m.ServiceID
+               AND s.TenantID = m.TenantID
+               AND s.CompanyID = m.CompanyID
             WHERE ws.EmployeeID = ?
+              AND ws.CompanyID = ?
               AND ws.LogoutTime IS NULL
-              AND m.TenantID = ?
-            ORDER BY ws.LoginTime DESC
+            ORDER BY ws.LoginTime DESC, ws.SessionID DESC
             LIMIT 1
             """,
-            (employee_id, tenant_id),
+            (tenant_id, employee_id, user["CompanyID"]),
         ).fetchone()
 
         if not row:
             return {"active": False}
 
         data = dict(row)
+
         data["active"] = True
+        data["SessionType"] = (
+            "mission"
+            if data["WorkSessionTaskID"] is None
+            else "task"
+        )
+
+        data["TaskID"] = data["WorkSessionTaskID"]
+
+        if data["SessionType"] == "mission":
+            data["TaskName"] = (
+                f"Mission: {data['CustomerName']}"
+            )
+            data["PreviousHours"] = 0
+            return data
 
         total_row = c.execute(
             """
@@ -65,13 +102,17 @@ def get_active_task(user=Depends(current_user)):
             FROM WorkSession ws
             JOIN MissionTask t
                 ON t.TaskID = ws.TaskID
+               AND t.CompanyID = ws.CompanyID
             JOIN Mission m
                 ON m.MissionID = t.MissionID
+               AND t.CompanyID = ws.CompanyID
             WHERE ws.EmployeeID = ?
               AND ws.TaskID = ?
               AND m.TenantID = ?
+              AND m.CompanyID = ?
+              AND ws.CompanyID = ?
             """,
-            (employee_id, data["TaskID"], tenant_id),
+            (employee_id, data["TaskID"], tenant_id, user["CompanyID"], user["CompanyID"]),
         ).fetchone()
 
         previous_hours = (
@@ -107,6 +148,7 @@ def start_task(task_id: int, user=Depends(current_user)):
         employee_id,
         task_id,
         tenant_id,
+        user["CompanyID"],
     )
 
     c = connect_tenant(tenant_id)
@@ -126,11 +168,14 @@ def start_task(task_id: int, user=Depends(current_user)):
             JOIN Service s
                 ON s.ServiceID = m.ServiceID
                AND s.TenantID = m.TenantID
+               AND s.CompanyID = m.CompanyID
             WHERE t.TaskID = ?
               AND t.EmployeeID = ?
               AND m.TenantID = ?
+              AND m.CompanyID = ?
+              AND t.CompanyID = ?
             """,
-            (task_id, employee_id, tenant_id),
+            (task_id, employee_id, tenant_id, user["CompanyID"], user["CompanyID"]),
         ).fetchone()
 
         session = c.execute(
@@ -139,11 +184,12 @@ def start_task(task_id: int, user=Depends(current_user)):
             FROM WorkSession
             WHERE EmployeeID = ?
               AND TaskID = ?
+              AND CompanyID = ?
               AND LogoutTime IS NULL
             ORDER BY SessionID DESC
             LIMIT 1
             """,
-            (employee_id, task_id),
+            (employee_id, task_id, user["CompanyID"]),
         ).fetchone()
 
     finally:
@@ -167,6 +213,7 @@ def start_task(task_id: int, user=Depends(current_user)):
             subsubsection_name,
             session["LoginTime"],
             tenant_id,
+            user["CompanyID"],
         )
 
         c = connect_tenant(tenant_id)
@@ -179,12 +226,14 @@ def start_task(task_id: int, user=Depends(current_user)):
                 WHERE SessionID = ?
                   AND EmployeeID = ?
                   AND TaskID = ?
+                  AND CompanyID = ?
                 """,
                 (
                     record_id,
                     session["SessionID"],
                     employee_id,
                     task_id,
+                    user["CompanyID"],
                 ),
             )
 
@@ -212,6 +261,9 @@ def stop_task(
     c = connect_tenant(tenant_id)
 
     try:
+        # Serialize concurrent stop requests for this session.
+        c.execute("BEGIN IMMEDIATE")
+
         now = datetime.utcnow().replace(
             microsecond=0
         ).isoformat()
@@ -231,10 +283,12 @@ def stop_task(
               AND ws.TaskID = ?
               AND ws.LogoutTime IS NULL
               AND m.TenantID = ?
+              AND m.CompanyID = ?
+              AND ws.CompanyID = ?
             ORDER BY ws.SessionID DESC
             LIMIT 1
             """,
-            (employee_id, task_id, tenant_id),
+            (employee_id, task_id, tenant_id, user["CompanyID"], user["CompanyID"]),
         ).fetchone()
 
         if not session:
@@ -254,7 +308,7 @@ def stop_task(
         ).total_seconds() / 3600.0
 
         # Close the tenant database session.
-        c.execute(
+        result = c.execute(
             """
             UPDATE WorkSession
             SET LogoutTime = ?,
@@ -263,6 +317,7 @@ def stop_task(
               AND EmployeeID = ?
               AND TaskID = ?
               AND LogoutTime IS NULL
+              AND CompanyID = ?
             """,
             (
                 now,
@@ -270,8 +325,15 @@ def stop_task(
                 session["SessionID"],
                 employee_id,
                 task_id,
+                user["CompanyID"],
             ),
         )
+
+        if result.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="The task session was already stopped or changed. Refresh and try again.",
+            )
 
         c.commit()
 
@@ -292,6 +354,7 @@ def stop_task(
                 hours_logged,
                 body.JobDesc,
                 tenant_id,
+                user["CompanyID"],
             )
         except Exception as exc:
             raise HTTPException(
@@ -317,5 +380,6 @@ def update_task(
         user["EmployeeID"],
         task_id,
         user["TenantID"],
+        user["CompanyID"],
         changes,
     )

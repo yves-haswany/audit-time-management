@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>TymeNaro | Time Management</title>
   <link rel="icon" type="image/png" href="/static/images/TymeNaro_Small.png">
-  <link rel="stylesheet" href="/static/style.css?v=116">
+  <link rel="stylesheet" href="/static/style.css?v=118">
 </head>
 <body>
   <!-- LOGIN -->
@@ -16,16 +16,38 @@
     </div>
     <h2 class="login-heading">Time Management</h2>
     <form id="loginForm" onsubmit="event.preventDefault(); doLogin();">
- <select id="c" autocomplete="organization" required>
-    <option value="c.company_code">Loading companies...</option>
-</select>
   <input id="u" placeholder="Username" autocomplete="username" required>
   <input id="p" type="password" placeholder="Password" autocomplete="current-password" required>
   <button type="submit">Login</button>
 </form>
     <p class="muted" style="text-align: center;">
-      Try lee / lee · aka / aka · mce / mce · min / min · agn / agn
+      Try lee / lee Â· aka / aka Â· mce / mce Â· min / min Â· agn / agn
     </p>
+  </div>
+
+  <!-- COMPANY SELECTION -->
+  <div id="companySelectionContainer" style="display:none">
+    <div class="brand-login">
+      <img src="/static/images/TymeNaro_Small.png"
+           alt="TymeNaro"
+           class="brand-logo brand-logo-login">
+    </div>
+    <h2 class="login-heading">Select Company</h2>
+    <p class="muted company-selection-intro">
+      You have access to more than one company. Choose where you want to work.
+    </p>
+    <label for="companySelect">Working company</label>
+    <select id="companySelect">
+      <option value="">Loading available companies...</option>
+    </select>
+    <button id="selectCompanyButton" type="button"
+            onclick="selectCompany()" disabled>
+      Continue
+    </button>
+    <p id="companySelectionError" class="company-selection-error"
+       role="alert" style="display:none"></p>
+    <button type="button" class="company-selection-logout"
+            onclick="doLogout()">Logout</button>
   </div>
 
   <!-- MAIN APPLICATION -->
@@ -37,11 +59,19 @@
       <div class="brand-header-title">
         <h1 id="tenantName">Loading...</h1>
         <span>Time Management</span>
+        <strong id="activeCompanyLabel" class="active-company-label"
+                style="display:none"></strong>
       </div>
     </header>
 
     <div class="row">
       <b id="who"></b>
+      <button id="holdingAccessButton"
+              type="button"
+              onclick="showHoldingOptions()"
+              style="display:none; background:#0F5C6E;">
+        Holding administration
+      </button>
       <button onclick="doLogout()">Logout</button>
       <!--<button id="btnAdminPanel"
               onclick="showAdminPanel()"
@@ -61,14 +91,14 @@
          style="display:none; background: #e3f2fd; border-color: #90caf9; position: sticky; top: 10px; z-index: 100;">
       <div class="row" style="justify-content: space-between;">
         <div>
-          <b style="color: #1565c0;">⏱ Active Task:</b>
+          <b style="color: #1565c0;">Active Work Session:</b>
           <span id="timerTaskName"></span>
         </div>
         <div style="font-size: 1.2em; font-weight: bold;">
           <span id="timerDisplay">00:00:00</span>
         </div>
         <button onclick="stopTimer()" style="background: #e53935;">
-          Stop Timer
+          Stop Session
         </button>
       </div>
       <div id="timerAlert" class="muted" style="margin-top: 0.5em; display: none;"></div>
@@ -128,7 +158,7 @@
             Refresh
           </button>
           <button onclick="hideTimeLogs()" style="background:#666;">
-            ← Back to Dashboard
+            â† Back to Dashboard
           </button>
         </div>
       </div>
@@ -233,7 +263,7 @@
 
       <div id="allMissionsCard"
            style="display:none; margin-top: 2em; border-top: 2px dashed #ccc; padding-top: 1em;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:1em;flex-wrap:wrap;"><h2>All Company Missions</h2><button onclick="showHomeDashboard()" style="background:#666;">← Back to Dashboard</button></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:1em;flex-wrap:wrap;"><h2>All Company Missions</h2><button onclick="showHomeDashboard()" style="background:#666;">â† Back to Dashboard</button></div>
         <div id="allMissions"></div>
       </div>
     </div>
@@ -241,7 +271,7 @@
     <!-- READ-ONLY MISSION TABLE VIEW -->
     <div id="tableView" style="display:none">
       <div style="margin-bottom: 1em;">
-        <button onclick="hideTableView()" style="background:#666;">← Back to Cards</button>
+        <button onclick="hideTableView()" style="background:#666;">â† Back to Cards</button>
       </div>
       <h2>My Missions (Read-Only)</h2>
       <div style="overflow-x: auto;">
@@ -268,7 +298,7 @@
     <!-- MISSION VIEW -->
     <div id="missionView" style="display:none">
       <div style="margin-bottom: 1em;">
-        <button onclick="isGlobalViewer() ? showHomeDashboard() : goBack()" style="background:#666;">← Back</button>
+        <button onclick="isGlobalViewer() ? showHomeDashboard() : goBack()" style="background:#666;">â† Back</button>
       </div>
       <div style="display: flex; align-items: center; gap: 1em; margin-bottom: 1em;">
         <h2 style="margin: 0;">My tasks</h2>
@@ -301,7 +331,7 @@
     <!-- TEAM TASKS READ-ONLY TABLE VIEW WITH DROPDOWN FILTERS -->
     <div id="teamTableView" style="display:none">
       <div style="margin-bottom: 1em;">
-        <button onclick="hideTeamTable()" style="background:#666;">← Back to My Tasks</button>
+        <button onclick="hideTeamTable()" style="background:#666;">â† Back to My Tasks</button>
       </div>
       <h2>Team Tasks (Read-Only)</h2>
 
@@ -364,7 +394,7 @@
     <div id="adminView" style="display:none">
       <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 1em;">
         <h2 style="margin: 0;">Administration</h2>
-        <button onclick="hideAdminPanel()" style="background:#666;">← Back to Dashboard</button>
+        <button onclick="hideAdminPanel()" style="background:#666;">â† Back to Dashboard</button>
       </div>
 
       <!-- TAB SELECTOR -->
@@ -514,7 +544,217 @@
     </div>
 
 
-     
+
+    <!-- HOLDING COMPANY ADMINISTRATION -->
+    <section id="holdingDashboard" class="holding-dashboard" style="display:none;">
+      <div class="holding-heading">
+        <div>
+          <h2 id="holdingTitle">Holding administration</h2>
+          <p class="muted">Manage subsidiaries, employee access and shared clients.</p>
+        </div>
+        <button type="button" onclick="showHoldingTab('subsidiaries')"
+                class="holding-secondary">Choose a subsidiary</button>
+      </div>
+
+      <nav class="holding-tabs" aria-label="Holding administration sections">
+        <button type="button" class="holding-tab active"
+                onclick="showHoldingTab('subsidiaries')">Subsidiaries</button>
+        <button type="button" class="holding-tab"
+                onclick="showHoldingTab('employees')">Employees</button>
+        <button type="button" class="holding-tab"
+                onclick="showHoldingTab('clients')">Shared clients</button>
+      </nav>
+
+      <div id="holdingMessage" class="holding-message" role="status"
+           style="display:none;"></div>
+
+      <div id="holdingTabSubsidiaries" class="holding-tab-panel">
+        <div class="holding-panel-heading">
+          <div>
+            <h3>Subsidiaries</h3>
+            <p class="muted">Open a subsidiary to work in its operational workspace.</p>
+          </div>
+          <button type="button" onclick="showHoldingForm('subsidiary')">+ Add subsidiary</button>
+        </div>
+        <div id="holdingSubsidiaryForm" class="holding-form" style="display:none;">
+          <form onsubmit="createHoldingSubsidiary(event)">
+            <label for="holdingSubsidiaryName">Company name</label>
+            <input id="holdingSubsidiaryName" required minlength="2" maxlength="200">
+            <label for="holdingSubsidiaryCode">Company code</label>
+            <input id="holdingSubsidiaryCode" required minlength="2" maxlength="12"
+                   pattern="[A-Za-z0-9_-]{2,12}">
+            <div class="holding-form-actions">
+              <button type="submit">Create subsidiary</button>
+              <button type="button" class="holding-secondary"
+                      onclick="hideHoldingForms()">Cancel</button>
+            </div>
+          </form>
+        </div>
+        <div id="holdingSubsidiaryEditPanel" class="holding-form" style="display:none;">
+          <h4>Edit subsidiary</h4>
+          <form id="holdingSubsidiaryEditForm" onsubmit="updateHoldingSubsidiary(event)">
+            <label for="holdingEditSubsidiaryName">Company name</label>
+            <input id="holdingEditSubsidiaryName" required minlength="2" maxlength="200">
+            <label for="holdingEditSubsidiaryCode">Company code</label>
+            <input id="holdingEditSubsidiaryCode" required minlength="2" maxlength="12"
+                   pattern="[A-Za-z0-9_-]{2,12}">
+            <div class="holding-form-actions">
+              <button type="submit">Save changes</button>
+              <button type="button" class="holding-secondary"
+                      onclick="cancelHoldingSubsidiaryEdit()">Cancel</button>
+            </div>
+          </form>
+        </div>
+        <div id="holdingSubsidiariesList" class="holding-table-wrap"></div>
+      </div>
+
+      <div id="holdingTabEmployees" class="holding-tab-panel" style="display:none;">
+        <div class="holding-panel-heading">
+          <div>
+            <h3>Holding employees</h3>
+            <p class="muted">Employees can be assigned to more than one subsidiary.</p>
+          </div>
+          <button type="button" onclick="showHoldingForm('employee')">+ Add employee</button>
+        </div>
+        <div id="holdingEmployeeForm" class="holding-form" style="display:none;">
+          <form onsubmit="createHoldingEmployee(event)">
+            <label for="holdingEmployeeName">Employee name</label>
+            <input id="holdingEmployeeName" required minlength="2" maxlength="200">
+            <label for="holdingEmployeeUsername">Username</label>
+            <input id="holdingEmployeeUsername" required minlength="2" maxlength="100">
+            <label for="holdingEmployeePassword">Initial password</label>
+            <input id="holdingEmployeePassword" type="password" required minlength="8"
+                   autocomplete="new-password">
+            <fieldset>
+              <legend>Assign to subsidiaries</legend>
+              <div id="holdingEmployeeCompanyChoices"></div>
+            </fieldset>
+            <div class="holding-form-actions">
+              <button type="submit">Create employee</button>
+              <button type="button" class="holding-secondary"
+                      onclick="hideHoldingForms()">Cancel</button>
+            </div>
+          </form>
+        </div>
+        <div id="holdingEmployeeEditPanel" class="holding-form" style="display:none;">
+          <h4>Edit holding employee</h4>
+          <form id="holdingEmployeeEditForm" onsubmit="updateHoldingEmployee(event)">
+            <label for="holdingEditEmployeeName">Employee name</label>
+            <input id="holdingEditEmployeeName" required minlength="2" maxlength="200">
+            <label for="holdingEditEmployeeUsername">Username</label>
+            <input id="holdingEditEmployeeUsername" required minlength="2" maxlength="100"
+                   autocomplete="username">
+            <label for="holdingEditEmployeePassword">New password (optional)</label>
+            <input id="holdingEditEmployeePassword" type="password" minlength="8"
+                   autocomplete="new-password"
+                   placeholder="Leave blank to keep the current password">
+            <div class="holding-form-actions">
+              <button type="submit">Save changes</button>
+              <button type="button" class="holding-secondary"
+                      onclick="cancelHoldingEmployeeEdit()">Cancel</button>
+            </div>
+          </form>
+        </div>
+        <div id="holdingEmployeesList" class="holding-table-wrap"></div>
+        <div id="holdingEmployeeAccessPanel" class="holding-form" style="display:none;">
+          <h4 id="holdingAccessEmployeeTitle">Assign employee to subsidiary</h4>
+          <label for="holdingAccessCompany">Subsidiary</label>
+          <select id="holdingAccessCompany"></select>
+          <div class="holding-form-actions">
+            <button type="button" onclick="addHoldingEmployeeAccess()">Add access</button>
+            <button type="button" class="holding-secondary"
+                    onclick="hideEmployeeAccessPanel()">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="holdingTabClients" class="holding-tab-panel" style="display:none;">
+        <div class="holding-panel-heading">
+          <div>
+            <h3>Tenant-shared clients</h3>
+            <p class="muted">These clients are shared across the holding tenant's subsidiaries.</p>
+          </div>
+          <button type="button" onclick="showHoldingForm('client')">+ Add shared client</button>
+        </div>
+        <div id="holdingClientForm" class="holding-form" style="display:none;">
+          <form onsubmit="createHoldingSharedClient(event)">
+            <label for="holdingClientName">Client / customer name</label>
+            <input id="holdingClientName" required maxlength="250">
+            <label for="holdingClientContact">Contact person</label>
+            <input id="holdingClientContact">
+            <label for="holdingClientEmail">Email</label>
+            <input id="holdingClientEmail" type="email">
+            <label for="holdingClientPhone">Phone</label>
+            <input id="holdingClientPhone">
+            <label for="holdingClientPhone2">Alternative phone</label>
+            <input id="holdingClientPhone2">
+            <label for="holdingClientAddress">Address</label>
+            <input id="holdingClientAddress">
+            <label for="holdingClientBuilding">Building</label>
+            <input id="holdingClientBuilding">
+            <label for="holdingClientStreet">Street</label>
+            <input id="holdingClientStreet">
+            <div class="holding-form-grid">
+              <div><label for="holdingClientCity">City</label><input id="holdingClientCity"></div>
+              <div><label for="holdingClientRegion">Region</label><input id="holdingClientRegion"></div>
+              <div><label for="holdingClientCountry">Country</label><input id="holdingClientCountry" value="Lebanon"></div>
+              <div><label for="holdingClientNationality">Nationality</label><input id="holdingClientNationality"></div>
+            </div>
+            <label for="holdingClientType">Client type</label>
+            <input id="holdingClientType">
+            <label for="holdingClientTeamLeader">Team leader</label>
+            <input id="holdingClientTeamLeader">
+            <div class="holding-form-actions">
+              <button type="submit">Create shared client</button>
+              <button type="button" class="holding-secondary"
+                      onclick="hideHoldingForms()">Cancel</button>
+            </div>
+          </form>
+        </div>
+        <div id="holdingClientEditPanel" class="holding-form" style="display:none;">
+          <h4>Edit shared client</h4>
+          <form id="holdingClientEditForm" onsubmit="updateHoldingSharedClient(event)">
+            <label for="holdingEditClientName">Client / customer name</label>
+            <input id="holdingEditClientName" required maxlength="250">
+            <label for="holdingEditClientIDHonorary">ID / honorary reference</label>
+            <input id="holdingEditClientIDHonorary">
+            <label for="holdingEditClientContact">Contact person</label>
+            <input id="holdingEditClientContact">
+            <label for="holdingEditClientEmail">Email</label>
+            <input id="holdingEditClientEmail" type="email">
+            <label for="holdingEditClientPhone">Phone</label>
+            <input id="holdingEditClientPhone">
+            <label for="holdingEditClientPhone2">Alternative phone</label>
+            <input id="holdingEditClientPhone2">
+            <label for="holdingEditClientAddress">Address</label>
+            <input id="holdingEditClientAddress">
+            <label for="holdingEditClientBuilding">Building</label>
+            <input id="holdingEditClientBuilding">
+            <label for="holdingEditClientStreet">Street</label>
+            <input id="holdingEditClientStreet">
+            <div class="holding-form-grid">
+              <div><label for="holdingEditClientCity">City</label><input id="holdingEditClientCity"></div>
+              <div><label for="holdingEditClientRegion">Region</label><input id="holdingEditClientRegion"></div>
+              <div><label for="holdingEditClientCountry">Country</label><input id="holdingEditClientCountry"></div>
+              <div><label for="holdingEditClientNationality">Nationality</label><input id="holdingEditClientNationality"></div>
+            </div>
+            <label for="holdingEditClientType">Client type</label>
+            <input id="holdingEditClientType">
+            <label for="holdingEditClientTeamLeader">Team leader</label>
+            <input id="holdingEditClientTeamLeader">
+            <label for="holdingEditClientIndustryID">Industry ID (optional)</label>
+            <input id="holdingEditClientIndustryID" type="number" min="1">
+            <div class="holding-form-actions">
+              <button type="submit">Save changes</button>
+              <button type="button" class="holding-secondary"
+                      onclick="cancelHoldingClientEdit()">Cancel</button>
+            </div>
+          </form>
+        </div>
+        <div id="holdingClientsList" class="holding-table-wrap"></div>
+      </div>
+    </section>
+
     <!-- GENERIC ADMIN MODAL -->
     <div id="adminModal"
          style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:1000;">
@@ -531,7 +771,7 @@
   </div>
 
   <!-- JAVASCRIPT -->
-  <!-- Cache buster — bump whenever app.js or style.css changes -->
-  <script src="/static/app.js?v=117"></script>
+  <!-- Cache buster â€” bump whenever app.js or style.css changes -->
+  <script src="/static/app.js?v=121"></script>
 </body>
 </html>

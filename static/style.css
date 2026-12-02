@@ -498,3 +498,202 @@ body {
   box-sizing: border-box;
   margin: 2px 2px;
 }
+
+/* Post-login working-company selection */
+#companySelectionContainer {
+  margin: 10vh auto;
+  padding: 2em;
+  border: 1px solid #e1e6ed;
+  border-top: 4px solid var(--tyme-red);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(16, 43, 80, 0.09);
+  max-width: 450px;
+  background: var(--tyme-white);
+  box-sizing: border-box;
+}
+
+.company-selection-intro {
+  text-align: center;
+  margin-bottom: 1.5em;
+}
+
+#companySelectionContainer label {
+  display: block;
+  margin-bottom: 0.5em;
+  font-weight: 600;
+}
+
+#companySelect {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.8em;
+  margin-bottom: 1em;
+  border: 1px solid #ccd4df;
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+
+#selectCompanyButton {
+  width: 100%;
+}
+
+.company-selection-error {
+  color: #b42318;
+  margin-top: 1em;
+}
+
+.company-selection-logout {
+  display: block;
+  margin: 1em auto 0;
+  background: #68788b;
+}
+
+.active-company-label {
+  display: block;
+  margin-top: 0.45em;
+  color: var(--tyme-red);
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+@media (max-width: 480px) {
+  #companySelectionContainer {
+    margin: 1em auto;
+    padding: 1.5em 1em;
+    max-width: 100%;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+}
+
+
+/* Holding administration workspace */
+.holding-dashboard {
+  margin: 1.5rem 0;
+  color: #24343a;
+}
+.holding-heading, .holding-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.holding-heading h2, .holding-panel-heading h3 {
+  margin: 0 0 .35rem;
+}
+.holding-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: 1.25rem 0;
+  border-bottom: 1px solid #d6e0e3;
+}
+.holding-tabs .holding-tab {
+  background: #edf2f3;
+  color: #23434b;
+  border-radius: 6px 6px 0 0;
+}
+.holding-tabs .holding-tab.active {
+  background: #0F5C6E;
+  color: white;
+}
+.holding-tab-panel {
+  background: #fff;
+  border: 1px solid #dce5e7;
+  border-radius: 9px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+.holding-form {
+  max-width: 720px;
+  padding: 1rem;
+  margin: 1rem 0;
+  border: 1px solid #d6e0e3;
+  border-radius: 8px;
+  background: #f8fbfb;
+}
+.holding-form label {
+  display: block;
+  font-weight: 600;
+  margin: .75rem 0 .3rem;
+}
+.holding-form input, .holding-form select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: .65rem;
+  border: 1px solid #bdcbd0;
+  border-radius: 5px;
+  background: white;
+}
+.holding-form fieldset {
+  margin: 1rem 0;
+  border: 1px solid #d6e0e3;
+  border-radius: 6px;
+}
+.holding-form fieldset .holding-check {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-weight: normal;
+}
+.holding-form fieldset input {
+  width: auto;
+}
+.holding-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: .5rem 1rem;
+}
+.holding-form-actions {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+}
+.holding-secondary {
+  background: #68777c !important;
+}
+.holding-table-wrap {
+  overflow-x: auto;
+  margin-top: 1rem;
+}
+.holding-table {
+  width: 100%;
+  min-width: 650px;
+  border-collapse: collapse;
+  background: white;
+}
+.holding-table th, .holding-table td {
+  padding: .7rem;
+  text-align: left;
+  border-bottom: 1px solid #e1e8ea;
+  vertical-align: top;
+}
+.holding-table th {
+  background: #eef3f4;
+  color: #29434a;
+}
+.holding-small {
+  font-size: .82rem;
+  padding: .35rem .5rem;
+  margin: .1rem;
+}
+.holding-message {
+  padding: .75rem 1rem;
+  margin: .75rem 0;
+  border-radius: 6px;
+  background: #e7f2f4;
+  color: #174c58;
+}
+.holding-message.error {
+  background: #fff0ed;
+  color: #9b2c1f;
+}
+@media (max-width: 640px) {
+  .holding-tab-panel { padding: .7rem; }
+  .holding-heading { align-items: flex-start; }
+}

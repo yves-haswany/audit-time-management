@@ -30,6 +30,7 @@ router = APIRouter(
 class TenantCreate(BaseModel):
     company_name: str = Field(min_length=2, max_length=200)
     company_code: str = Field(min_length=2, max_length=12)
+    company_type: str = Field(min_length=1, max_length=20)
     industry: str = Field(min_length=1, max_length=100)
     admin_username: str = Field(min_length=2, max_length=100)
     admin_password: str = Field(min_length=8)
@@ -42,6 +43,30 @@ class TenantUpdate(BaseModel):
     is_active: bool | None = None
     admin_username: str | None = Field(default=None, min_length=2, max_length=100)
     admin_password: str | None = Field(default=None, min_length=8)
+
+
+def _root_admin_role(company_type: str, existing_role: str | None) -> str:
+    """Preserve an existing valid root-company admin role during credential edits."""
+    company_type = str(company_type or "").strip().lower()
+    existing_role = str(existing_role or "").strip().lower()
+
+    allowed = {
+        "standalone": {
+            "standalone_company_admin",
+            "standalone_company_managing_partner",
+        },
+        "holding": {
+            "holding_administrator",
+            "holding_managing_partner",
+        },
+    }
+    defaults = {
+        "standalone": "standalone_company_admin",
+        "holding": "holding_administrator",
+    }
+    if company_type not in allowed:
+        raise ValueError("Unsupported root company type.")
+    return existing_role if existing_role in allowed[company_type] else defaults[company_type]
 
 
 def _validate_company_code(value: str) -> str:
@@ -136,12 +161,20 @@ def create_tenant(
     data: TenantCreate,
     user=Depends(current_super_admin),
 ):
-    """Reserve, initialize, and create a new independent tenant."""
+    """Create a standalone or holding company and its initial administrator."""
 
     company_name = data.company_name.strip()
     company_code = _validate_company_code(data.company_code)
+    company_type = data.company_type.strip().lower()
     industry = data.industry.strip()
     admin_username = data.admin_username.strip()
+    normalized_username = admin_username.lower()
+
+    if company_type not in {"standalone", "holding"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Company Type must be standalone or holding.",
+        )
 
     if not company_name or not industry or not admin_username:
         raise HTTPException(
@@ -149,37 +182,39 @@ def create_tenant(
             detail="All company and administrator fields are required.",
         )
 
-    # Step 1: Reserve a unique tenant ID and master directory entry.
-    # BEGIN IMMEDIATE prevents concurrent requests from allocating the same ID.
-    master = connect_master()
     tenant_id = None
 
+    # Reserve the tenant ID and enforce global administrator username uniqueness.
+    master = connect_master()
     try:
         master.execute("BEGIN IMMEDIATE")
 
-        tenant_id = int(
-            master.execute(
-                """
-                SELECT COALESCE(MAX(TenantID), 0) + 1
-                FROM TenantDirectory
-                """
-            ).fetchone()[0]
-        )
+        existing = master.execute(
+            """
+            SELECT 1 FROM EmployeeDirectory
+            WHERE NormalizedUsername = ?
+            """,
+            (normalized_username,),
+        ).fetchone()
+
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail="This administrator username is already registered.",
+            )
+
+        tenant_id = int(master.execute(
+            "SELECT COALESCE(MAX(TenantID), 0) + 1 FROM TenantDirectory"
+        ).fetchone()[0])
 
         while tenant_db_path(tenant_id).exists():
             tenant_id += 1
 
-        database_file = tenant_db_path(tenant_id).name
-
         master.execute(
             """
             INSERT INTO TenantDirectory (
-                TenantID,
-                CompanyName,
-                CompanyCode,
-                Industry,
-                IsActive,
-                DatabaseFile
+                TenantID, CompanyName, CompanyCode, Industry,
+                IsActive, DatabaseFile
             )
             VALUES (?, ?, ?, ?, 1, ?)
             """,
@@ -188,31 +223,30 @@ def create_tenant(
                 company_name,
                 company_code,
                 industry,
-                database_file,
+                tenant_db_path(tenant_id).name,
             ),
         )
-
         master.commit()
 
+    except HTTPException:
+        master.rollback()
+        raise
     except sqlite3.IntegrityError:
         master.rollback()
         raise HTTPException(
             status_code=409,
             detail="Company Code or company information conflicts with an existing record.",
         )
-
-    except Exception as exc:
+    except Exception:
         master.rollback()
         raise HTTPException(
             status_code=500,
-            detail=f"Could not reserve the company account: {exc}",
+            detail="Could not reserve the company account.",
         )
-
     finally:
         master.close()
 
-    # Step 2: Initialize the new tenant database and its administrator.
-    # Never delete the database if initialization fails. Preserve it for inspection.
+    # Initialize the tenant and create its company and administrator.
     try:
         init_tenant_db(
             tenant_id=tenant_id,
@@ -221,7 +255,6 @@ def create_tenant(
         )
 
         db = connect_tenant(tenant_id)
-
         try:
             identities = db.execute(
                 "SELECT TenantID FROM Tenant"
@@ -231,23 +264,28 @@ def create_tenant(
                 len(identities) != 1
                 or int(identities[0]["TenantID"]) != tenant_id
             ):
-                raise RuntimeError(
-                    "New tenant database identity validation failed."
-                )
+                raise RuntimeError("Tenant database identity validation failed.")
 
-            db.execute(
+            company_cursor = db.execute(
+                """
+                INSERT INTO Company (
+                    TenantID, ParentCompanyID, CompanyName,
+                    CompanyCode, CompanyType, IsActive
+                )
+                VALUES (?, NULL, ?, ?, ?, 1)
+                """,
+                (tenant_id, company_name, company_code, company_type),
+            )
+            company_id = int(company_cursor.lastrowid)
+
+            employee_cursor = db.execute(
                 """
                 INSERT INTO Employee (
-                    TenantID,
-                    EmployeeName,
-                    LoginCode,
-                    Username,
-                    PasswordHash,
-                    IsActive,
-                    IsTeamLead,
-                    Classification
+                    TenantID, EmployeeName, LoginCode, Username,
+                    PasswordHash, IsActive, IsTeamLead,
+                    Classification, CompanyID
                 )
-                VALUES (?, ?, ?, ?, ?, 1, 0, 'Administrator')
+                VALUES (?, ?, ?, ?, ?, 1, 0, 'Administrator', ?)
                 """,
                 (
                     tenant_id,
@@ -255,47 +293,92 @@ def create_tenant(
                     admin_username,
                     admin_username,
                     hash_password(data.admin_password),
+                    company_id,
                 ),
             )
+            employee_id = int(employee_cursor.lastrowid)
+
+            role_code = (
+                "standalone_company_admin"
+                if company_type == "standalone"
+                else "holding_administrator"
+            )
+
+            db.execute(
+                """
+                INSERT INTO CompanyRoleAssignment (
+                    EmployeeID, CompanyID, RoleCode
+                )
+                VALUES (?, ?, ?)
+                """,
+                (employee_id, company_id, role_code),
+            )
+
+            # Holding administrators receive eligible subsidiary access,
+            # not direct selectable access to the holding company.
+            if company_type == "standalone":
+                db.execute(
+                    """
+                    INSERT INTO EmployeeCompanyAccess (
+                        EmployeeID, CompanyID, IsActive
+                    )
+                    VALUES (?, ?, 1)
+                    """,
+                    (employee_id, company_id),
+                )
 
             db.commit()
-
         except Exception:
             db.rollback()
             raise
-
         finally:
             db.close()
+
+        # Register the login identity in the central directory.
+        master = connect_master()
+        try:
+            master.execute("BEGIN IMMEDIATE")
+            master.execute(
+                """
+                INSERT INTO EmployeeDirectory (
+                    NormalizedUsername, TenantID, EmployeeID
+                )
+                VALUES (?, ?, ?)
+                """,
+                (normalized_username, tenant_id, employee_id),
+            )
+            master.commit()
+        except Exception:
+            master.rollback()
+            raise
+        finally:
+            master.close()
 
         return {
             "ok": True,
             "tenant_id": tenant_id,
             "company_name": company_name,
             "company_code": company_code,
+            "company_type": company_type,
             "message": "Company and administrator created successfully.",
         }
 
     except sqlite3.IntegrityError:
         _mark_tenant_inactive(tenant_id)
-
         raise HTTPException(
             status_code=409,
             detail=(
-                "Company initialization encountered a duplicate record. "
-                "The tenant has been marked inactive and its database "
-                "preserved for inspection."
+                "Company initialization encountered a constraint conflict. "
+                "The tenant was marked inactive and its database preserved."
             ),
         )
-
-    except Exception as exc:
+    except Exception:
         _mark_tenant_inactive(tenant_id)
-
         raise HTTPException(
             status_code=500,
             detail=(
-                "Company initialization failed. The tenant has been "
-                "marked inactive. Any created database file has been "
-                f"preserved for inspection. Details: {exc}"
+                "Company initialization failed. The tenant was marked inactive "
+                "and its database preserved. Check application logs for details."
             ),
         )
 
@@ -409,6 +492,7 @@ def update_tenant(
         if data.admin_username is not None
         else None
     )
+    normalized_username = admin_username.lower() if admin_username is not None else None
 
     if company_name == "":
         raise HTTPException(400, "Company name cannot be blank.")
@@ -517,7 +601,25 @@ def update_tenant(
                     "Tenant database identity mismatch.",
                 )
 
-            # Update the tenant identity.
+            root_companies = master.execute(
+                """
+                SELECT CompanyID, CompanyType
+                FROM tenantdb.Company
+                WHERE TenantID = ? AND ParentCompanyID IS NULL
+                """,
+                (tenant_id,),
+            ).fetchall()
+            if len(root_companies) != 1:
+                raise HTTPException(
+                    409,
+                    "Tenant must contain exactly one root company before it can be updated.",
+                )
+            root_company_id = int(root_companies[0]["CompanyID"])
+            root_company_type = str(root_companies[0]["CompanyType"] or "").lower()
+            if root_company_type not in {"standalone", "holding"}:
+                raise HTTPException(409, "The tenant root company type is invalid.")
+
+            # Keep the tenant identity and root company identity synchronized.
             master.execute(
                 """
                 UPDATE tenantdb.Tenant
@@ -534,6 +636,16 @@ def update_tenant(
                 ),
             )
 
+            # Keep the root company aligned with the central tenant directory.
+            master.execute(
+                """
+                UPDATE tenantdb.Company
+                SET CompanyName = ?, CompanyCode = ?, IsActive = ?
+                WHERE CompanyID = ? AND TenantID = ? AND ParentCompanyID IS NULL
+                """,
+                (new_name, new_code, new_active, root_company_id, tenant_id),
+            )
+
             # Update the first administrator, if credentials were supplied.
             if admin_username is not None:
                 admin = master.execute(
@@ -546,7 +658,27 @@ def update_tenant(
                     """
                 ).fetchone()
 
+                target_employee_id = int(admin["EmployeeID"]) if admin else None
+                collision = master.execute(
+                    """
+                    SELECT TenantID, EmployeeID
+                    FROM main.EmployeeDirectory
+                    WHERE NormalizedUsername = ?
+                    """,
+                    (normalized_username,),
+                ).fetchone()
+                if collision and (
+                    target_employee_id is None
+                    or (int(collision["TenantID"]), int(collision["EmployeeID"]))
+                    != (tenant_id, target_employee_id)
+                ):
+                    raise HTTPException(
+                        409,
+                        "This administrator username is already registered.",
+                    )
+
                 if admin:
+                    employee_id = int(admin["EmployeeID"])
                     old_admin_name = f"{old['CompanyName']} Admin"
                     new_admin_name = (
                         f"{new_name} Admin"
@@ -560,20 +692,22 @@ def update_tenant(
                         SET Username = ?,
                             LoginCode = ?,
                             PasswordHash = ?,
-                            EmployeeName = ?
-                        WHERE EmployeeID = ?
+                            EmployeeName = ?,
+                            CompanyID = ?
+                        WHERE EmployeeID = ? AND TenantID = ?
                         """,
                         (
                             admin_username,
                             admin_username,
                             new_admin_hash,
                             new_admin_name,
-                            admin["EmployeeID"],
+                            root_company_id,
+                            employee_id,
+                            tenant_id,
                         ),
                     )
-
                 else:
-                    master.execute(
+                    cursor = master.execute(
                         """
                         INSERT INTO tenantdb.Employee (
                             TenantID,
@@ -583,9 +717,10 @@ def update_tenant(
                             PasswordHash,
                             IsActive,
                             IsTeamLead,
-                            Classification
+                            Classification,
+                            CompanyID
                         )
-                        VALUES (?, ?, ?, ?, ?, 1, 0, 'Administrator')
+                        VALUES (?, ?, ?, ?, ?, 1, 0, 'Administrator', ?)
                         """,
                         (
                             tenant_id,
@@ -593,8 +728,67 @@ def update_tenant(
                             admin_username,
                             admin_username,
                             new_admin_hash,
+                            root_company_id,
                         ),
                     )
+                    employee_id = int(cursor.lastrowid)
+
+                existing_role_row = master.execute(
+                    """
+                    SELECT RoleCode
+                    FROM tenantdb.CompanyRoleAssignment
+                    WHERE EmployeeID = ? AND CompanyID = ?
+                    """,
+                    (employee_id, root_company_id),
+                ).fetchone()
+                role_code = _root_admin_role(
+                    root_company_type,
+                    existing_role_row["RoleCode"] if existing_role_row else None,
+                )
+                master.execute(
+                    """
+                    INSERT INTO tenantdb.CompanyRoleAssignment
+                        (EmployeeID, CompanyID, RoleCode)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(EmployeeID, CompanyID)
+                    DO UPDATE SET RoleCode = excluded.RoleCode
+                    """,
+                    (employee_id, root_company_id, role_code),
+                )
+
+                if root_company_type == "standalone":
+                    master.execute(
+                        """
+                        INSERT INTO tenantdb.EmployeeCompanyAccess
+                            (EmployeeID, CompanyID, IsActive)
+                        VALUES (?, ?, 1)
+                        ON CONFLICT(EmployeeID, CompanyID)
+                        DO UPDATE SET IsActive = 1
+                        """,
+                        (employee_id, root_company_id),
+                    )
+                else:
+                    # Holding administrators enter subsidiaries explicitly;
+                    # they must not receive direct operational access to the
+                    # holding root company.
+                    master.execute(
+                        """
+                        DELETE FROM tenantdb.EmployeeCompanyAccess
+                        WHERE EmployeeID = ? AND CompanyID = ?
+                        """,
+                        (employee_id, root_company_id),
+                    )
+
+                master.execute(
+                    """
+                    INSERT INTO main.EmployeeDirectory
+                        (NormalizedUsername, TenantID, EmployeeID)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(TenantID, EmployeeID)
+                    DO UPDATE SET NormalizedUsername = excluded.NormalizedUsername
+                    """,
+                    (normalized_username, tenant_id, employee_id),
+                )
 
             # Update the central directory in the same transaction.
             master.execute(
@@ -614,7 +808,15 @@ def update_tenant(
                     tenant_id,
                 ),
             )
-
+            if new_active == 0:
+                master.execute(
+                    """
+                    DELETE FROM main.AuthSession
+                    WHERE UserType = 'employee'
+                      AND TenantID = ?
+                    """,
+                    (tenant_id,),
+                )
             master.commit()
 
         except Exception:
@@ -823,6 +1025,16 @@ def delete_tenant(
             master.execute(
                 """
                 DELETE FROM ImportLog
+                WHERE TenantID = ?
+                """,
+                (tenant_id,),
+            )
+
+            # Remove this tenant's central employee username registrations
+            # before deleting its TenantDirectory parent record.
+            master.execute(
+                """
+                DELETE FROM EmployeeDirectory
                 WHERE TenantID = ?
                 """,
                 (tenant_id,),

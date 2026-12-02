@@ -69,7 +69,8 @@ def _parse_time(dt_str: str | None):
 
 def _fetch_mission_state(
     mission_id: int,
-    tenant_id: int
+    tenant_id: int,
+    company_id: int,
 ) -> list[dict]:
     """Fetch task reporting data only for a mission owned by this tenant."""
 
@@ -82,8 +83,9 @@ def _fetch_mission_state(
             FROM Mission
             WHERE MissionID = ?
               AND TenantID = ?
+              AND CompanyID = ?
             """,
-            (mission_id, tenant_id)
+            (mission_id, tenant_id, company_id)
         ).fetchone()
 
         if not mission:
@@ -106,6 +108,7 @@ def _fetch_mission_state(
                     SELECT ws.JobDesc
                     FROM WorkSession ws
                     WHERE ws.TaskID = t.TaskID
+                      AND ws.CompanyID = t.CompanyID
                       AND ws.JobDesc IS NOT NULL
                     ORDER BY ws.SessionID DESC
                     LIMIT 1
@@ -117,9 +120,11 @@ def _fetch_mission_state(
                 ON m.MissionID = t.MissionID
             WHERE t.MissionID = ?
               AND m.TenantID = ?
+              AND m.CompanyID = ?
+              AND t.CompanyID = ?
             ORDER BY t.ExcelRow
             """,
-            (mission_id, tenant_id)
+            (mission_id, tenant_id, company_id, company_id)
         ).fetchall()
 
         return [dict(row) for row in rows]
@@ -155,12 +160,16 @@ def _write_row(ws, excel_row: int, state: dict) -> None:
 
 def export_mission_to_bytes(
     mission_id: int,
-    tenant_id: int
+    tenant_id: int,
+    company_id: int,
 ) -> bytes:
     """Return a mission workbook after validating tenant ownership."""
 
     if tenant_id is None or int(tenant_id) <= 0:
         raise ValueError("A valid tenant_id is required.")
+
+    if company_id is None or int(company_id) <= 0:
+        raise ValueError("A valid company_id is required.")
 
     if int(tenant_id) != INITIAL_TENANT_ID:
         raise ValueError(
@@ -169,9 +178,26 @@ def export_mission_to_bytes(
             "Other tenants must use their own mission template."
         )
 
+    c = connect_tenant(int(tenant_id))
+    try:
+        fmo_company = c.execute(
+            """SELECT CompanyID FROM Company
+               WHERE TenantID=? AND CompanyID=? AND CompanyCode='FMO'
+                 AND CompanyType='standalone' AND ParentCompanyID IS NULL
+                 AND IsActive=1""",
+            (int(tenant_id), int(company_id)),
+        ).fetchone()
+    finally:
+        c.close()
+    if not fmo_company:
+        raise ValueError(
+            "The configured mission Excel template is reserved for the FMO standalone company."
+        )
+
     states = _fetch_mission_state(
         mission_id=mission_id,
-        tenant_id=int(tenant_id)
+        tenant_id=int(tenant_id),
+        company_id=int(company_id),
     )
 
     if not states:
@@ -204,13 +230,15 @@ def export_mission_to_bytes(
 def export_mission_to_path(
     mission_id: int,
     tenant_id: int,
+    company_id: int,
     out_path: str | Path
 ) -> Path:
     """Write a tenant-validated mission export to disk."""
 
     data = export_mission_to_bytes(
         mission_id=mission_id,
-        tenant_id=tenant_id
+        tenant_id=tenant_id,
+        company_id=company_id,
     )
 
     out_path = Path(out_path)
@@ -228,6 +256,7 @@ if __name__ == "__main__":
 
     parser.add_argument("--mission-id", type=int, required=True)
     parser.add_argument("--tenant-id", type=int, required=True)
+    parser.add_argument("--company-id", type=int, required=True)
     parser.add_argument("--out", required=True)
 
     args = parser.parse_args()
@@ -235,6 +264,7 @@ if __name__ == "__main__":
     output_path = export_mission_to_path(
         mission_id=args.mission_id,
         tenant_id=args.tenant_id,
+        company_id=args.company_id,
         out_path=args.out
     )
 

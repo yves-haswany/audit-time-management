@@ -1,4 +1,4 @@
-
+﻿
 """TymeNaro FastAPI application entrypoint."""
 
 from pathlib import Path
@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from core.database import init_master_db
-from routes import auth, me, missions, tasks, admin, super_admin
+from routes import auth, me, missions, tasks, admin, super_admin, holding_admin
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -28,6 +28,7 @@ app.include_router(missions.router)
 app.include_router(tasks.router)
 app.include_router(admin.router)
 app.include_router(super_admin.router)
+app.include_router(holding_admin.router)
 
 
 @app.get("/", response_class=FileResponse)

@@ -489,6 +489,18 @@
                     </div>
 
                     <div class="form-group">
+                        <label for="create_company_type">Company Type</label>
+                        <select id="create_company_type" required>
+                            <option value="">Select company type</option>
+                            <option value="standalone">Standalone Company</option>
+                            <option value="holding">Holding Company</option>
+                        </select>
+                        <div class="help-text">
+                            This determines the company's initial structure and administrator permissions.
+                        </div>
+                    </div>
+
+                    <div class="form-group">
                         <label for="create_company_code">Company Code</label>
                         <input
                             id="create_company_code"
@@ -499,8 +511,8 @@
                             placeholder="Example: ABC"
                         >
                         <div class="help-text">
-                            Employees use this code together with their username
-                            and password when logging in.
+                            Internal company identifier. Employees log in using
+                            their username and password.
                         </div>
                     </div>
 
@@ -1110,6 +1122,7 @@ $("createForm").addEventListener("submit", async event => {
     const payload = {
         company_name: $("create_company_name").value.trim(),
         company_code: $("create_company_code").value.trim().toUpperCase(),
+        company_type: $("create_company_type").value,
         industry: $("create_industry").value.trim(),
         admin_username: $("create_admin_username").value.trim(),
         admin_password: $("create_admin_password").value

@@ -1,4 +1,4 @@
-# Python
+﻿# Python
 __pycache__/
 *.pyc
 *.pyo
@@ -7,15 +7,58 @@ venv/
 .pytest_cache/
 *.egg-info/
 
-# Env
+# Environment
 .env
 
-# Runtime data
+# Database files and runtime data
 db/*.db
 db/*.db-journal
+db/tenants/*.db
+db/tenants/*.db-journal
+
+# Isolated implementation and test runtime
+implementation/
+
+# Backups and generated migration checkpoints
+_backups/
+_promotion_backups/
+_root_migration_preparation/
+backups/
+
+# Generated inspection and test output
+*_review.txt
+*_inspection.txt
+*_audit.txt
+*_preflight*.txt
+*_focused*.txt
+*_suite*.txt
+*_results.txt
+*_source.txt
+*_detail.txt
+*_structure.txt
+*_fixtures.txt
+*_locators.txt
+*_verification*.txt
+*_safeguards.txt
+*_inputs.txt
+*_remaining.txt
+*_diff.txt
+*_output.txt
+root_regression_*.txt
 
 # OS / editors
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+
+# Local credentials and generated patch material
+superadmin_transfer.json
+patch_package/
+scripts/*.before_safe_path_patch_*.py
+
+# Local test and inspection artifacts
+holding_auth_functions.txt
+holding_dashboard_lifecycle_ui_tests.txt
+migration_rehearsal_after_integrity_fix_20261201.txt
+migration_source_review_20261201_131341.txt

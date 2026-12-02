@@ -32,11 +32,17 @@ async function api(url, opt = {}) {
     { "Content-Type": "application/json", "Authorization": "Bearer " + token },
     opt.headers || {}
   );
+
   const r = await fetch(url, opt);
-  if (!r.ok) throw Error(await r.text());
+
+  if (!r.ok) {
+    const error = new Error(await r.text());
+    error.status = r.status;
+    throw error;
+  }
+
   return r.json();
 }
-
 // --- HELPER: Check if user is Admin OR Managing Partner ---
 function isGlobalViewer() {
   const role = who.textContent.toLowerCase();
@@ -47,109 +53,236 @@ function isGlobalViewer() {
 // AUTH
 // ============================================================
 
+function setTenantHeading(tenant) {
+  const element = document.getElementById("tenantName");
+  if (element && tenant?.CompanyName) {
+    element.textContent = tenant.CompanyName;
+  }
+}
+
+function showCompanySelection(companies) {
+  const login = document.getElementById("loginContainer");
+  const app = document.getElementById("app");
+  const selector = document.getElementById("companySelectionContainer");
+  const select = document.getElementById("companySelect");
+  const button = document.getElementById("selectCompanyButton");
+  const error = document.getElementById("companySelectionError");
+
+  if (!selector || !select || !button) {
+    throw new Error("Company-selection interface is missing from the page.");
+  }
+
+  const list = Array.isArray(companies) ? companies : [];
+
+  select.replaceChildren();
+
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Choose a company...";
+  select.appendChild(placeholder);
+
+  list.forEach(company => {
+    const option = document.createElement("option");
+    option.value = String(company.CompanyID);
+
+    const details = [
+      company.CompanyCode,
+      company.CompanyType,
+      company.AccessRole
+    ].filter(Boolean).join(" Â· ");
+
+    const companyName = company.CompanyName || "Unnamed company";
+    option.textContent = details
+      ? `${companyName} (${details})`
+      : companyName;
+
+    select.appendChild(option);
+  });
+
+  select.disabled = list.length === 0;
+  button.disabled = true;
+
+  select.onchange = () => {
+    button.disabled = !select.value;
+  };
+
+  if (error) {
+    error.textContent = list.length
+      ? ""
+      : "No eligible working companies are available. Contact your administrator.";
+    error.style.display = list.length ? "none" : "block";
+  }
+
+  if (login) login.style.display = "none";
+  if (app) app.style.display = "none";
+  selector.style.display = "block";
+}
+
+function showCompanySelectionError(message) {
+  const error = document.getElementById("companySelectionError");
+
+  if (error) {
+    error.textContent = message || "Company selection failed. Please try again.";
+    error.style.display = "block";
+  }
+}
+
+async function openEmployeeApplication(user) {
+  // Holding-only login has no operational company to select.
+  // Enter its separately validated holding workspace directly.
+  if (user && String(user.ContextType || "").toLowerCase() === "holding_admin") {
+    await openHoldingDashboard(user);
+    return;
+  }
+  const login = document.getElementById("loginContainer");
+  const selector = document.getElementById("companySelectionContainer");
+  const app = document.getElementById("app");
+
+  const role = (user.Classification || "").toLowerCase();
+  const hasAdminRights =
+    role === "administrator" || role === "managing partner";
+
+  who.textContent = user.EmployeeName +
+    (user.Classification ? ` (${user.Classification})` : "");
+
+  const adminButton = document.getElementById("btnAdminPanel");
+  if (adminButton) {
+    adminButton.style.display = hasAdminRights ? "inline-block" : "none";
+  }
+
+  const logsButton = document.getElementById("btnDownloadLogs");
+  if (logsButton) {
+    logsButton.style.display =
+      (role === "team leader" || hasAdminRights) ? "inline-block" : "none";
+  }
+
+  const companyLabel = document.getElementById("activeCompanyLabel");
+  if (companyLabel) {
+    const name = user.ActiveCompanyName || "";
+    const code = user.ActiveCompanyCode || "";
+
+    companyLabel.textContent = code ? `${name} (${code})` : name;
+    companyLabel.style.display = name ? "block" : "none";
+  }
+
+  if (login) login.style.display = "none";
+  if (selector) selector.style.display = "none";
+  if (app) app.style.display = "block";
+
+  // A subsidiary is an operational context. Never leave the holding
+  // workspace visible after switching out of it.
+  holdingContext = null;
+  const holdingDashboard = document.getElementById("holdingDashboard");
+  if (holdingDashboard) holdingDashboard.style.display = "none";
+
+  // Offer an explicit route back to holding administration only when
+  // this employee has holding access in the current operational context.
+  const holdingButton = document.getElementById("holdingAccessButton");
+  if (holdingButton) {
+    holdingButton.style.display = "none";
+    try {
+      const available = await api("/api/me/available-holdings");
+      if ((available.holdings || []).length > 0) {
+        holdingButton.style.display = "inline-block";
+      }
+    } catch (holdingAccessError) {
+      console.warn("Could not load available holding access:", holdingAccessError);
+    }
+  }
+
+  if ("Notification" in window && Notification.permission !== "granted") {
+    Notification.requestPermission();
+  }
+
+  await checkActiveTimer();
+  await loadMe();
+}
+
 async function doLogin(event) {
   if (event) event.preventDefault();
+
   try {
     const r = await api("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({
-  company_code: document.getElementById("c").value.trim().toUpperCase(),
-  username: u.value.trim(),
-  password: p.value
-}),
+        username: u.value.trim(),
+        password: p.value
+      }),
     });
+
     token = r.token;
     localStorage.token = token;
-    const tenantNameElement = document.getElementById("tenantName");
 
-if (tenantNameElement) {
-    tenantNameElement.textContent =
-        r.tenant?.CompanyName || "TymeNaro";
-}
-    const role = (r.employee.Classification || "").toLowerCase();
-    who.textContent = r.employee.EmployeeName + (r.employee.Classification ? ` (${r.employee.Classification})` : "");
+    setTenantHeading(r.tenant);
 
-    const hasAdminRights = role === "administrator" || role === "managing partner";
-   
-    document.getElementById("btnDownloadLogs").style.display =
-      (role === "team leader" || hasAdminRights) ? "inline-block" : "none";
-
-    document.getElementById("loginContainer").style.display = "none";
-    document.getElementById("app").style.display = "block";
-
-    if ("Notification" in window && Notification.permission !== "granted") {
-      Notification.requestPermission();
+    if (r.requires_company_selection) {
+      showCompanySelection(r.companies || []);
+      return;
     }
 
-    await checkActiveTimer();
-    await loadMe();
+    // Resolve holding identity first: holding administrators have no
+    // operational CompanyID and must not be sent through /api/me.
+    try {
+      const holdingUser = await api("/api/me/holding");
+      await openHoldingDashboard(holdingUser);
+      return;
+    } catch (holdingError) {
+      if (holdingError.status !== 403) throw holdingError;
+    }
+
+    const user = await api("/api/me");
+    await openEmployeeApplication(user);
+
   } catch (e) {
     alert("Login failed: " + e.message);
   }
 }
 
-async function loadLoginCompanies() {
-  const select = document.getElementById("c");
-  if (!select) return;
+async function selectCompany() {
+  const select = document.getElementById("companySelect");
+  const button = document.getElementById("selectCompanyButton");
 
-  select.disabled = true;
+  if (!select || !button || !select.value) {
+    showCompanySelectionError("Please choose a company before continuing.");
+    return;
+  }
+
+  const companyId = Number(select.value);
+
+  if (!Number.isInteger(companyId) || companyId <= 0) {
+    showCompanySelectionError("The selected company is invalid.");
+    return;
+  }
+
+  button.disabled = true;
 
   try {
-    const response = await fetch("/api/auth/companies");
+    await api("/api/auth/select-company", {
+      method: "POST",
+      body: JSON.stringify({ company_id: companyId })
+    });
 
-    if (!response.ok) {
-      throw new Error("Could not load the company list.");
-    }
+    const user = await api("/api/me");
+    await openEmployeeApplication(user);
 
-    const data = await response.json();
-    const companies = data.companies || [];
-
-    select.replaceChildren();
-
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = companies.length
-      ? "Select your company"
-      : "No active companies available";
-
-    select.appendChild(placeholder);
-
-    for (const company of companies) {
-      const option = document.createElement("option");
-      option.value = company.CompanyCode;
-      option.textContent =
-        `${company.CompanyName} (${company.CompanyCode})`;
-
-      select.appendChild(option);
-    }
-
-    select.disabled = companies.length === 0;
-
-  } catch (error) {
-    console.error("Company list loading error:", error);
-
-    select.replaceChildren();
-
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "Unable to load companies";
-
-    select.appendChild(option);
-    select.disabled = true;
+  } catch (e) {
+    showCompanySelectionError("Company selection failed: " + e.message);
+    button.disabled = !select.value;
   }
-  
-}
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", loadLoginCompanies);
-} else {
-  loadLoginCompanies();
 }
 async function doLogout() {
   if (activeTask) {
-    if (!confirm("You have a running timer. Logging out will stop it. Continue?")) return;
-    await stopTimer();
+    alert("Please stop your active work session explicitly before logging out.");
+    return;
   }
-  try { await api("/api/auth/logout", { method: "POST" }); } catch (e) {}
+
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+  } catch (e) {
+    alert("Logout failed: " + e.message);
+    return;
+  }
+
   token = "";
   localStorage.removeItem("token");
   location.reload();
@@ -418,11 +551,11 @@ async function showTableView() {
             </td>
             <td style="padding: 0.8em; vertical-align: top; color: #FF0000; text-transform: uppercase; font-size: 0.85em;">${m.ServiceName || m.Service}</td>
             <td style="padding: 0.8em; vertical-align: top; font-size: 0.85em; font-weight: bold;">${empName}</td>
-            <td style="padding: 0.8em; vertical-align: top;">${m.WindowStart} → ${m.WindowEnd}<br>${badge(m.WindowStatus)}</td>
+            <td style="padding: 0.8em; vertical-align: top;">${m.WindowStart} Ã¢â€ â€™ ${m.WindowEnd}<br>${badge(m.WindowStatus)}</td>
             <td style="padding: 0.8em; vertical-align: top; font-size: 0.85em; color: #555;">${t.TaskDescription || "-"}</td>
             <td style="padding: 0.8em; vertical-align: top; font-weight: bold;">${t.TaskName}</td>
             <td style="padding: 0.8em; vertical-align: top;">${t.AllocatedHours} h</td>
-            <td style="padding: 0.8em; vertical-align: top;">${t.Accomplished ? '✅ Done' : '⏳ Pending'}</td>
+            <td style="padding: 0.8em; vertical-align: top;">${t.Accomplished ? 'Ã¢Å“â€¦ Done' : 'Ã¢ÂÂ³ Pending'}</td>
           </tr>
         `);
       });
@@ -501,9 +634,9 @@ function filterMissions() {
           ${m.FiscalYear ? `<span class="muted" style="font-size: 0.85em; margin-left: 10px; font-weight: bold;">FY: ${m.FiscalYear}</span>` : ""}
         </div>
         ${badge(m.WindowStatus)}
-        <span class="muted">${m.WindowStart} → ${m.WindowEnd}</span>
+        <span class="muted">${m.WindowStart} Ã¢â€ â€™ ${m.WindowEnd}</span>
       </div>
-      <div class="muted">${m.DaysRemaining} days remaining · ${m.TasksTotal} tasks</div>
+      <div class="muted">${m.DaysRemaining} days remaining Ã‚Â· ${m.TasksTotal} tasks</div>
       <div style="margin:.5em 0">Hours
         <div class="bar">
           <div class="fill ${m.PctConsumed > 100 ? 'warn' : ''}" style="width:${Math.min(m.PctConsumed || 0, 100)}%"></div>
@@ -588,10 +721,10 @@ async function loadAllMissions() {
               ${m.FiscalYear ? `<span class="muted" style="font-size: 0.85em; margin-left: 10px; font-weight: bold;">FY: ${m.FiscalYear}</span>` : ""}
             </div>
             ${badge(m.WindowStatus)}
-            <span class="muted">${m.WindowStart} → ${m.WindowEnd}</span>
-            <span class="muted">· ${m.TasksTotal} tasks · ${m.AllocatedHours} h</span>
+            <span class="muted">${m.WindowStart} Ã¢â€ â€™ ${m.WindowEnd}</span>
+            <span class="muted">Ã‚Â· ${m.TasksTotal} tasks Ã‚Â· ${m.AllocatedHours} h</span>
           </div>
-          
+
         </div>`).join("");
     }
     const card = document.getElementById("allMissionsCard");
@@ -619,15 +752,6 @@ async function exportMission(missionId, customerName) {
 // ============================================================
 
 async function pick(mid) {
-  try {
-    const r = await api(`/api/me/missions/${mid}/start`, { method: "POST" });
-    if (r.outside_window) alert("Started outside mission window; logged as exception.");
-  } catch (e) {
-    if (confirm("Outside mission window. Force start?")) {
-      await api(`/api/me/missions/${mid}/start?force=true`, { method: "POST" });
-    } else return;
-  }
-
   const hideIds = ["myH", "filterContainer", "listView", "allMissionsCard", "adminView", "noWork"];
   hideIds.forEach(id => {
     const el = document.getElementById(id);
@@ -682,7 +806,7 @@ function renderTasks(tasks) {
       <div class="muted">${t.TaskDescription || ""}</div>
       <b>${t.TaskName}</b><br>
       Allocated: ${t.AllocatedHours} h
-      ${t.Signindate ? `<br><span class="muted">Sign in ${t.Signindate} ${t.Signintime || ""}${t.Signoutdate ? ` · out ${t.Signoutdate} ${t.Signouttime || ""}` : " · still open"}</span>` : ""}
+      ${t.Signindate ? `<br><span class="muted">Sign in ${t.Signindate} ${t.Signintime || ""}${t.Signoutdate ? ` Ã‚Â· out ${t.Signoutdate} ${t.Signouttime || ""}` : " Ã‚Â· still open"}</span>` : ""}
       <div style="margin-top: 0.5em;">
         ${activeTask && activeTask.TaskID === t.TaskID
           ? `<button onclick="stopTimer()" style="background:#e53935;">Stop Timer</button>`
@@ -714,58 +838,212 @@ async function upd(tid, field, value) {
 async function checkActiveTimer() {
   try {
     const res = await api("/api/tasks/active");
-    if (res.active) {
-      activeTask = res;
-      const startTimeObj = new Date(res.LoginTime + "Z");
-      const elapsedMs = Date.now() - startTimeObj.getTime();
-      activeStartTime = Date.now() - elapsedMs;
-      alerted50 = false; alerted80 = false; alerted100 = false;
-      const bar = document.getElementById("activeTimerBar");
-      bar.style.display = "block";
-      bar.className = "card";
-      document.getElementById("timerTaskName").textContent = res.TaskName;
-      tickTimer();
-      timerInterval = setInterval(tickTimer, 1000);
-    }
-  } catch (e) { console.error("Failed to check active timer:", e); }
+
+    if (!res.active) return;
+
+    activeTask = res;
+
+    const startTimeObj = new Date(
+      res.LoginTime.endsWith("Z")
+        ? res.LoginTime
+        : res.LoginTime + "Z"
+    );
+
+    const elapsedMs = Date.now() - startTimeObj.getTime();
+    activeStartTime = Date.now() - elapsedMs;
+
+    alerted50 = false;
+    alerted80 = false;
+    alerted100 = false;
+
+    const bar = document.getElementById("activeTimerBar");
+    bar.style.display = "block";
+    bar.className = "card";
+
+    document.getElementById("timerTaskName").textContent =
+      res.SessionType === "mission"
+        ? res.TaskName
+        : res.TaskName;
+
+    document.getElementById("timerAlert").style.display = "none";
+
+    if (timerInterval) clearInterval(timerInterval);
+
+    tickTimer();
+    timerInterval = setInterval(tickTimer, 1000);
+
+  } catch (e) {
+    console.error("Failed to check active timer:", e);
+  }
 }
 
 async function startTask(task) {
   if (activeTask) {
-    if (!confirm("Another task timer is running. Stop it and start this one?")) return;
-    await stopTimer();
+    alert("You already have an active work session. Stop it explicitly before starting another.");
+    return;
   }
-  await api(`/api/tasks/${task.TaskID}/start`, { method: "POST" });
+
+  try {
+    await api(`/api/tasks/${task.TaskID}/start`, { method: "POST" });
+  } catch (e) {
+    alert("Could not start task: " + e.message);
+    return;
+  }
+
   try {
     const res = await api("/api/tasks/active");
-    task.PreviousHours = res.PreviousHours || 0;
-  } catch (e) { task.PreviousHours = 0; }
-  activeTask = task;
+
+    if (res.active) {
+      activeTask = res;
+    } else {
+      activeTask = {
+        ...task,
+        SessionType: "task",
+        PreviousHours: 0
+      };
+    }
+  } catch (e) {
+    activeTask = {
+      ...task,
+      SessionType: "task",
+      PreviousHours: 0
+    };
+  }
+
   activeStartTime = Date.now();
-  alerted50 = false; alerted80 = false; alerted100 = false;
+
+  if (activeTask.LoginTime) {
+    const startTimeObj = new Date(
+      activeTask.LoginTime.endsWith("Z")
+        ? activeTask.LoginTime
+        : activeTask.LoginTime + "Z"
+    );
+
+    if (!Number.isNaN(startTimeObj.getTime())) {
+      activeStartTime = Date.now() -
+        (Date.now() - startTimeObj.getTime());
+    }
+  }
+
+  alerted50 = false;
+  alerted80 = false;
+  alerted100 = false;
+
   const bar = document.getElementById("activeTimerBar");
   bar.style.display = "block";
   bar.className = "card";
-  document.getElementById("timerTaskName").textContent = task.TaskName;
+
+  document.getElementById("timerTaskName").textContent =
+    activeTask.TaskName;
+
   document.getElementById("timerAlert").style.display = "none";
+
   renderTasks(currentTasks);
+
+  if (timerInterval) clearInterval(timerInterval);
+
   tickTimer();
   timerInterval = setInterval(tickTimer, 1000);
 }
 
 async function stopTimer() {
   if (!activeTask) return;
-  const jobDesc = prompt("Please enter a brief description of the work you completed on this task:");
+
+  const sessionToStop = activeTask;
+
+  const jobDesc = prompt(
+    "Please enter a brief description of the work you completed:"
+  );
+
   if (jobDesc === null) return;
+
+  const isMissionSession =
+    sessionToStop.SessionType === "mission";
+
+  let stopError = null;
+
+  try {
+    if (isMissionSession) {
+      await api(
+        `/api/me/missions/${sessionToStop.MissionID}/stop`,
+        {
+          method: "POST",
+          body: JSON.stringify({ JobDesc: jobDesc })
+        }
+      );
+    } else {
+      await api(
+        `/api/tasks/${sessionToStop.TaskID}/stop`,
+        {
+          method: "POST",
+          body: JSON.stringify({ JobDesc: jobDesc })
+        }
+      );
+    }
+  } catch (error) {
+    stopError = error;
+
+    try {
+      const serverState = await api("/api/tasks/active");
+
+      if (
+        serverState.active &&
+        serverState.SessionID === sessionToStop.SessionID
+      ) {
+        alert(
+          "The work session could not be stopped. " +
+          "It is still active. " + error.message
+        );
+        return;
+      }
+
+      if (serverState.active) {
+        alert(
+          "The server reports a different active work session. " +
+          "Refresh the page to synchronize the timer."
+        );
+        return;
+      }
+
+    } catch (checkError) {
+      alert(
+        "The stop result could not be verified. " +
+        "Your timer has been left running. " +
+        error.message
+      );
+      return;
+    }
+  }
+
   clearInterval(timerInterval);
-  await api(`/api/tasks/${activeTask.TaskID}/stop`, { method: "POST", body: JSON.stringify({ JobDesc: jobDesc }) });
+  timerInterval = null;
+
   activeTask = null;
   activeStartTime = null;
+
   document.getElementById("activeTimerBar").style.display = "none";
+
+  if (stopError) {
+    alert(
+      "The work session is no longer active, but the stop request " +
+      "reported an error: " + stopError.message
+    );
+  }
+
   if (currentTasks.length > 0) {
-    const mid = currentTasks[0].MissionID;
-    currentTasks = await api(`/api/me/missions/${mid}/tasks`);
-    renderTasks(currentTasks);
+    try {
+      const mid = currentTasks[0].MissionID;
+      currentTasks = await api(`/api/me/missions/${mid}/tasks`);
+      renderTasks(currentTasks);
+    } catch (error) {
+      console.error(
+        "Work session stopped, but task list refresh failed:",
+        error
+      );
+      alert(
+        "The work session was stopped, but the task list could not be refreshed."
+      );
+    }
   }
 }
 
@@ -779,21 +1057,82 @@ function formatTime(ms) {
 
 function tickTimer() {
   if (!activeStartTime || !activeTask) return;
+
   const elapsedMs = Date.now() - activeStartTime;
-  const previousMs = (activeTask.PreviousHours || 0) * 3600 * 1000;
-  const allocatedMs = (activeTask.AllocatedHours * 3600 * 1000) - previousMs;
-  const remainingMs = allocatedMs - elapsedMs;
-  const totalAllocatedMs = activeTask.AllocatedHours * 3600 * 1000;
-  const pct = totalAllocatedMs > 0 ? ((elapsedMs + previousMs) / totalAllocatedMs) : 0;
-  if (remainingMs > 0) document.getElementById("timerDisplay").textContent = formatTime(remainingMs);
-  else document.getElementById("timerDisplay").textContent = "+" + formatTime(Math.abs(remainingMs));
+
   const bar = document.getElementById("activeTimerBar");
   const alertDiv = document.getElementById("timerAlert");
-  if (pct >= 0.5 && !alerted50) { alerted50 = true; triggerAlert("50% of allocated time reached", "You have half of the allocated time remaining for this task."); }
-  if (pct >= 0.8 && !alerted80) { alerted80 = true; bar.classList.add("timer-warning"); triggerAlert("80% of allocated time reached", "You have 20% of the allocated time left for this task."); }
-  if (pct >= 1.0 && !alerted100) { alerted100 = true; triggerAlert("Time limit reached!", "You have exceeded the allocated time for this task. Overtime is being tracked."); }
-  if (pct >= 1.0) { bar.classList.add("timer-overtime"); alertDiv.style.display = "block"; alertDiv.innerHTML = `<b>⚠ OVERTIME:</b> You are ${formatTime(Math.abs(remainingMs))} past the allocated duration.`; }
-  else { bar.classList.remove("timer-overtime"); alertDiv.style.display = "none"; }
+
+  // Mission-level sessions track elapsed time only.
+  if (activeTask.SessionType === "mission") {
+    document.getElementById("timerDisplay").textContent =
+      formatTime(elapsedMs);
+
+    bar.classList.remove("timer-warning");
+    bar.classList.remove("timer-overtime");
+
+    alertDiv.style.display = "none";
+    return;
+  }
+
+  // Preserve the existing allocated-time countdown for tasks.
+  const previousMs =
+    (activeTask.PreviousHours || 0) * 3600 * 1000;
+
+  const allocatedMs =
+    (activeTask.AllocatedHours * 3600 * 1000) - previousMs;
+
+  const remainingMs = allocatedMs - elapsedMs;
+
+  const totalAllocatedMs =
+    activeTask.AllocatedHours * 3600 * 1000;
+
+  const pct = totalAllocatedMs > 0
+    ? ((elapsedMs + previousMs) / totalAllocatedMs)
+    : 0;
+
+  if (remainingMs > 0) {
+    document.getElementById("timerDisplay").textContent =
+      formatTime(remainingMs);
+  } else {
+    document.getElementById("timerDisplay").textContent =
+      "+" + formatTime(Math.abs(remainingMs));
+  }
+
+  if (pct >= 0.5 && !alerted50) {
+    alerted50 = true;
+    triggerAlert(
+      "50% of allocated time reached",
+      "You have half of the allocated time remaining for this task."
+    );
+  }
+
+  if (pct >= 0.8 && !alerted80) {
+    alerted80 = true;
+    bar.classList.add("timer-warning");
+    triggerAlert(
+      "80% of allocated time reached",
+      "You have 20% of the allocated time left for this task."
+    );
+  }
+
+  if (pct >= 1.0 && !alerted100) {
+    alerted100 = true;
+    triggerAlert(
+      "Time limit reached!",
+      "You have exceeded the allocated time for this task. Overtime is being tracked."
+    );
+  }
+
+  if (pct >= 1.0) {
+    bar.classList.add("timer-overtime");
+    alertDiv.style.display = "block";
+    alertDiv.innerHTML =
+      `<b>OVERTIME:</b> You are ${formatTime(Math.abs(remainingMs))} past the allocated duration.`;
+  } else {
+    bar.classList.remove("timer-overtime");
+    alertDiv.style.display = "none";
+  }
 }
 
 function triggerAlert(title, body) {
@@ -862,7 +1201,7 @@ function renderTeamTasks(tasks) {
         <td style="padding: 0.8em; vertical-align: top; font-size: 0.85em; color: #555;">${t.TaskDescription || "-"}</td>
         <td style="padding: 0.8em; vertical-align: top; font-weight: bold;">${t.TaskName}</td>
         <td style="padding: 0.8em; vertical-align: top;">${t.AllocatedHours} h</td>
-        <td style="padding: 0.8em; vertical-align: top;">${t.Accomplished ? '✅ Done' : '⏳ Pending'}</td>
+        <td style="padding: 0.8em; vertical-align: top;">${t.Accomplished ? 'Ã¢Å“â€¦ Done' : 'Ã¢ÂÂ³ Pending'}</td>
       </tr>`;
   }).join("");
 }
@@ -1057,7 +1396,7 @@ async function openTeamForm(leaderId = null) {
   document.getElementById("adminModalTitle").textContent = editing ? "Edit Team" : "New Team";
   document.getElementById("adminModalFields").innerHTML = `
     <label style="display:block; margin-bottom:.5em;">Team Name<input id="tmName" value="${team.TeamName || ''}" style="width:100%"></label>
-    <label style="display:block; margin-bottom:.5em;">Leader<select id="tmLeader" style="width:100%"><option value="">— none —</option>${empOptions}</select></label>
+    <label style="display:block; margin-bottom:.5em;">Leader<select id="tmLeader" style="width:100%"><option value="">Ã¢â‚¬â€ none Ã¢â‚¬â€</option>${empOptions}</select></label>
     <div style="margin-top:.5em;"><b>Members</b><div style="max-height:200px; overflow:auto; border:1px solid #ddd; padding:.4em; border-radius:4px;">${memberChecks}</div></div>`;
   adminModalContext = { type: "team", mode: editing ? "edit" : "create", id: leaderId };
   document.getElementById("adminModal").style.display = "block";
@@ -1104,7 +1443,7 @@ async function openEmployeeForm(empId = null) {
     <label style="display:block; margin-bottom:.5em;">Username<input id="empUser" value="${emp.Username || ''}" style="width:100%" ${editing ? "readonly" : ""}></label>
     <label style="display:block; margin-bottom:.5em;">Password<input id="empPass" type="password" placeholder="${editing ? "(leave blank to keep)" : ""}" style="width:100%"></label>
     <label style="display:block; margin-bottom:.5em;">Classification<select id="empClass" style="width:100%">${["Member", "Team Leader", "Administrator", "Managing Partner"].map(c => `<option ${emp.Classification === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
-    <label style="display:block; margin-bottom:.5em;">Reports to (Team Leader)<select id="empTeam" style="width:100%"><option value="">— none —</option>${leaderOptions}</select></label>`;
+    <label style="display:block; margin-bottom:.5em;">Reports to (Team Leader)<select id="empTeam" style="width:100%"><option value="">Ã¢â‚¬â€ none Ã¢â‚¬â€</option>${leaderOptions}</select></label>`;
   adminModalContext = { type: "employee", mode: editing ? "edit" : "create", id: empId };
   document.getElementById("adminModal").style.display = "block";
 }
@@ -1159,7 +1498,7 @@ async function openClientForm(clientId = null) {
     (a.Industry || '').localeCompare(b.Industry || '')
   );
   const industryOptions = sorted.map(i =>
-    `<option value="${i.Industry}">${i.ClientType} — ${i.Industry}</option>`
+    `<option value="${i.Industry}">${i.ClientType} Ã¢â‚¬â€ ${i.Industry}</option>`
   ).join("");
 
   const isFallback = (c.IndustryName || '').toLowerCase() === 'unclassified';
@@ -1227,7 +1566,7 @@ async function openClientForm(clientId = null) {
 
     <p class="muted" style="font-size:.85em;">
       ${isFallback 
-        ? 'Currently <b>Unclassified</b>. Pick a real industry from the list, or type a new one — it will be created automatically.'
+        ? 'Currently <b>Unclassified</b>. Pick a real industry from the list, or type a new one Ã¢â‚¬â€ it will be created automatically.'
         : 'If the Industry you type doesn\'t exist, it will be created automatically.'}
     </p>
   `;
@@ -1252,7 +1591,7 @@ async function loadAdminServices() {
     adminServices = await api("/api/admin/services");
     tbody.innerHTML = adminServices.map(s => {
       const letter = (s.Letter || "").replace(/\s+/g, " ").trim();
-      const preview = letter.length > 80 ? letter.slice(0, 80) + "…" : (letter || "—");
+      const preview = letter.length > 80 ? letter.slice(0, 80) + "Ã¢â‚¬Â¦" : (letter || "Ã¢â‚¬â€");
       return `
         <tr style="border-bottom: 1px solid #eee;">
           <td style="padding:.6em;"><b>${s.ServiceName}</b></td>
@@ -1299,7 +1638,7 @@ async function loadAdminIndustries() {
     adminIndustries = await api("/api/admin/industries");
     tbody.innerHTML = adminIndustries.map(i => `
       <tr style="border-bottom: 1px solid #eee;">
-        <td style="padding:.6em; color:#555;">${i.ClientType || '—'}</td>
+        <td style="padding:.6em; color:#555;">${i.ClientType || 'Ã¢â‚¬â€'}</td>
         <td style="padding:.6em;"><b>${i.Industry}</b></td>
         <td style="padding:.6em;">
           <button onclick="openIndustryForm(${i.IndustryID})">Edit</button>
@@ -1451,9 +1790,9 @@ function renderAdminSections() {
     <tr style="border-bottom:1px solid #eee;">
       <td>${sectionEscape(x.Industry)}</td>
       <td>${sectionEscape(x.Service)}</td>
-      <td>${sectionEscape(x.SectionName || "—")}</td>
-      <td>${sectionEscape(x.SubSectionName || "—")}</td>
-      <td>${sectionEscape(x.SubSubSectionName || "—")}</td>
+      <td>${sectionEscape(x.SectionName || "Ã¢â‚¬â€")}</td>
+      <td>${sectionEscape(x.SubSectionName || "Ã¢â‚¬â€")}</td>
+      <td>${sectionEscape(x.SubSubSectionName || "Ã¢â‚¬â€")}</td>
       <td style="text-align:right;">
         ${Number(x.DefaultHours ?? 1).toFixed(2)}
       </td>
@@ -1679,30 +2018,743 @@ function closeAdminModal() {
   adminModalContext = null;
 }
 
+
+// ============================================================
+// HOLDING ADMINISTRATION WORKSPACE
+// ============================================================
+
+let holdingContext = null;
+let holdingOverview = { subsidiaries: [], employees: [], clients: [] };
+let holdingSelectedEmployeeId = null;
+let holdingEditingEmployeeId = null;
+
+let holdingCurrentEmployeeId = null;
+let holdingEditingSubsidiaryId = null;
+let holdingEditingClientId = null;
+
+function holdingEscape(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[ch]);
+}
+
+function holdingMessage(message, isError = false) {
+  const element = document.getElementById("holdingMessage");
+  if (!element) return;
+  element.textContent = message;
+  element.className = "holding-message" + (isError ? " error" : "");
+  element.style.display = "block";
+}
+
+function hideHoldingForms() {
+  ["holdingSubsidiaryEditPanel", "holdingClientEditPanel"].forEach(id => {
+    const panel = document.getElementById(id);
+    if (panel) panel.style.display = "none";
+  });
+
+  [
+    "holdingSubsidiaryForm",
+    "holdingEmployeeForm",
+    "holdingEmployeeEditPanel",
+    "holdingClientForm"
+  ].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  });
+  holdingEditingEmployeeId = null;
+}
+
+function showHoldingForm(type) {
+  hideHoldingForms();
+  const el = document.getElementById(
+    type === "subsidiary" ? "holdingSubsidiaryForm" :
+    type === "employee" ? "holdingEmployeeForm" : "holdingClientForm"
+  );
+  if (el) el.style.display = "block";
+  if (type === "employee") renderHoldingCompanyChoices();
+}
+
+function showHoldingTab(tab) {
+  ["subsidiaries", "employees", "clients"].forEach(name => {
+    const panel = document.getElementById("holdingTab" +
+      name.charAt(0).toUpperCase() + name.slice(1));
+    if (panel) panel.style.display = name === tab ? "block" : "none";
+  });
+  document.querySelectorAll(".holding-tab").forEach(button => {
+    button.classList.toggle("active",
+      button.textContent.toLowerCase().includes(
+        tab === "clients" ? "shared" : tab
+      ));
+  });
+  hideHoldingForms();
+}
+
+async function showHoldingOptions() {
+  try {
+    // If this operational session came from a holding dashboard, return
+    // to that exact holding instead of trying to enter it a second time.
+    try {
+      await api("/api/auth/return-to-holding", { method: "POST" });
+      const user = await api("/api/me/holding");
+      await openHoldingDashboard(user);
+      return;
+    } catch (returnError) {
+      // A standalone operational session has no originating holding.
+      // Only that expected context conflict should use the selection flow.
+      if (returnError.status !== 409) throw returnError;
+    }
+
+    const result = await api("/api/me/available-holdings");
+    const holdings = result.holdings || [];
+    if (!holdings.length) {
+      alert("No holding-administration access is available for this account.");
+      return;
+    }
+
+    let selectedId;
+    if (holdings.length === 1) {
+      selectedId = Number(holdings[0].CompanyID);
+    } else {
+      const choices = holdings.map((h, i) =>
+        `${i + 1}. ${h.CompanyName} (${h.CompanyCode})`
+      ).join("\n");
+      const answer = prompt(
+        "Choose a holding by entering its number:\n" + choices
+      );
+      const index = Number(answer) - 1;
+      if (!Number.isInteger(index) || index < 0 || index >= holdings.length) return;
+      selectedId = Number(holdings[index].CompanyID);
+    }
+
+    await api("/api/auth/enter-holding", {
+      method: "POST",
+      body: JSON.stringify({ holding_company_id: selectedId })
+    });
+    const user = await api("/api/me/holding");
+    await openHoldingDashboard(user);
+  } catch (e) {
+    alert("Could not enter holding administration: " + e.message);
+  }
+}
+
+
+async function openHoldingDashboard(user) {
+  holdingCurrentEmployeeId = Number(user.EmployeeID);
+  holdingContext = user;
+  holdingSelectedEmployeeId = null;
+
+  const login = document.getElementById("loginContainer");
+  const selector = document.getElementById("companySelectionContainer");
+  const app = document.getElementById("app");
+  if (login) login.style.display = "none";
+  if (selector) selector.style.display = "none";
+  if (app) app.style.display = "block";
+
+  setTenantHeading({ CompanyName: user.HoldingCompanyName });
+  const whoEl = document.getElementById("who");
+  if (whoEl) {
+    whoEl.textContent = `${user.EmployeeName} (${user.HoldingCompanyRole})`;
+  }
+
+  const companyLabel = document.getElementById("activeCompanyLabel");
+  if (companyLabel) {
+    companyLabel.textContent =
+      `${user.HoldingCompanyName} (${user.HoldingCompanyCode}) Â· Holding administration`;
+    companyLabel.style.display = "block";
+  }
+
+  const holdingButton = document.getElementById("holdingAccessButton");
+  if (holdingButton) holdingButton.style.display = "none";
+
+  const logsButton = document.getElementById("btnDownloadLogs");
+  if (logsButton) logsButton.style.display = "none";
+
+  const timer = document.getElementById("activeTimerBar");
+  if (timer) timer.style.display = "none";
+
+  if (typeof hideMainViews === "function") hideMainViews();
+  const dashboard = document.getElementById("holdingDashboard");
+  if (dashboard) dashboard.style.display = "block";
+
+  const title = document.getElementById("holdingTitle");
+  if (title) title.textContent = user.HoldingCompanyName + " Â· Holding administration";
+
+  await loadHoldingOverview();
+}
+
+async function enterHoldingSubsidiary(companyId) {
+  try {
+    await api("/api/auth/enter-subsidiary", {
+      method: "POST",
+      body: JSON.stringify({ company_id: Number(companyId) })
+    });
+    const user = await api("/api/me");
+    await openEmployeeApplication(user);
+  } catch (e) {
+    alert("Could not open subsidiary: " + e.message);
+  }
+}
+
+async function loadHoldingOverview() {
+  const [overview, employeeResult] = await Promise.all([
+    api("/api/holding-admin/overview"),
+    api("/api/holding-admin/employees")
+  ]);
+  holdingOverview = {
+    subsidiaries: overview.subsidiaries || [],
+    employees: employeeResult.employees || [],
+    clients: overview.clients || []
+  };
+  renderHoldingSubsidiaries();
+  renderHoldingEmployees();
+  renderHoldingClients();
+}
+
+
+function renderHoldingSubsidiaries() {
+  const el = document.getElementById("holdingSubsidiariesList");
+  if (!el) return;
+  if (!holdingOverview.subsidiaries.length) {
+    el.innerHTML = '<p class="muted">No subsidiaries have been created yet.</p>';
+    return;
+  }
+  el.innerHTML = `<table class="holding-table">
+    <thead><tr><th>Company</th><th>Code</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>${holdingOverview.subsidiaries.map(s => {
+      const id = Number(s.CompanyID);
+      const active = Number(s.IsActive) === 1;
+      return `<tr>
+        <td>${holdingEscape(s.CompanyName)}</td>
+        <td>${holdingEscape(s.CompanyCode)}</td>
+        <td>${active ? "Active" : "Inactive"}</td>
+        <td>
+          ${active ? `<button type="button" class="holding-small"
+            onclick="enterHoldingSubsidiary(${id})">Open subsidiary</button>` : ""}
+          <button type="button" class="holding-small"
+            onclick="showHoldingSubsidiaryEditPanel(${id})">Edit</button>
+          <button type="button" class="holding-small"
+            onclick="runHoldingLifecycle('subsidiary',${id},${active ? 1 : 0})">
+            ${active ? "Deactivate / Delete" : "Reactivate / Delete"}</button>
+        </td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+}
+
+function renderHoldingCompanyChoices() {
+  const el = document.getElementById("holdingEmployeeCompanyChoices");
+  if (!el) return;
+  el.innerHTML = holdingOverview.subsidiaries.filter(s => Number(s.IsActive) === 1)
+    .map(s => `<label class="holding-check">
+      <input type="checkbox" name="holdingEmployeeCompany"
+             value="${Number(s.CompanyID)}">
+      ${holdingEscape(s.CompanyName)} (${holdingEscape(s.CompanyCode)})
+    </label>`).join("") || '<p class="muted">Create an active subsidiary first.</p>';
+}
+
+
+function renderHoldingEmployees() {
+  const el = document.getElementById("holdingEmployeesList");
+  if (!el) return;
+  if (!holdingOverview.employees.length) {
+    el.innerHTML = '<p class="muted">No holding employees found.</p>';
+    return;
+  }
+  const activeSubs = holdingOverview.subsidiaries.filter(s => Number(s.IsActive) === 1);
+  el.innerHTML = `<table class="holding-table">
+    <thead><tr><th>Employee</th><th>Username</th><th>Status</th><th>Subsidiary access</th><th>Actions</th></tr></thead>
+    <tbody>${holdingOverview.employees.map(e => {
+      const id = Number(e.EmployeeID);
+      const active = Number(e.IsActive) === 1;
+      const isSelf = id === holdingCurrentEmployeeId;
+      const holdingCompanyId = Number(holdingContext?.HoldingCompanyID);
+      const isHoldingLevelEmployee =
+        Number(e.CompanyID) === holdingCompanyId;
+      const canManageHoldingEmployee =
+        isHoldingLevelEmployee && !isSelf;
+
+      const assignments = activeSubs.map(s => {
+        const hasAccess = Number(e.CompanyID) === Number(s.CompanyID) ||
+          String(e.Subsidiaries || "").split(",").some(x => x.trim() === String(s.CompanyName));
+        return hasAccess
+          ? `<button type="button" class="holding-small"
+               onclick="grantHoldingSubsidiaryAdmin(${id},${Number(s.CompanyID)})">
+               Admin: ${holdingEscape(s.CompanyCode)}</button>`
+          : "";
+      }).join(" ");
+      return `<tr>
+        <td>${holdingEscape(e.EmployeeName)}</td>
+        <td>${holdingEscape(e.Username)}</td>
+        <td>${active ? "Active" : "Inactive"}</td>
+        <td>${holdingEscape(e.Subsidiaries || "?")}</td>
+        <td>
+          ${canManageHoldingEmployee ? `
+            <button type="button" class="holding-small"
+              onclick="showHoldingEmployeeEditPanel(${id})">Edit</button>
+            <button type="button" class="holding-small"
+              onclick="runHoldingLifecycle('employee',${id},${active ? 1 : 0})">
+              ${active ? "Deactivate / Delete" : "Reactivate / Delete"}</button>
+          ` : ""}
+          ${!isSelf ? `<button type="button" class="holding-small"
+            onclick="showEmployeeAccessPanel(${id},'${holdingEscape(e.EmployeeName)}')">
+            Assign subsidiary</button>` : ""}
+          ${assignments}
+          ${isSelf ? '<span class="muted">Your account</span>' : ""}
+        </td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+}
+
+
+function renderHoldingClients() {
+  const el = document.getElementById("holdingClientsList");
+  if (!el) return;
+  if (!holdingOverview.clients.length) {
+    el.innerHTML = '<p class="muted">No tenant-shared clients found.</p>';
+    return;
+  }
+  el.innerHTML = `<table class="holding-table">
+    <thead><tr><th>Client</th><th>Contact</th><th>Email</th><th>Phone</th><th>City</th><th>Country</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>${holdingOverview.clients.map(c => {
+      const id = Number(c.ClientID);
+      const active = Number(c.IsActive) === 1;
+      return `<tr>
+        <td>${holdingEscape(c.CustomerName)}</td>
+        <td>${holdingEscape(c.Contact)}</td>
+        <td>${holdingEscape(c.Email)}</td>
+        <td>${holdingEscape(c.Phone)}</td>
+        <td>${holdingEscape(c.City)}</td>
+        <td>${holdingEscape(c.Country)}</td>
+        <td>${active ? "Active" : "Inactive"}</td>
+        <td>
+          <button type="button" class="holding-small"
+            onclick="showHoldingClientEditPanel(${id})">Edit</button>
+          <button type="button" class="holding-small"
+            onclick="runHoldingLifecycle('client',${id},${active ? 1 : 0})">
+            ${active ? "Deactivate / Delete" : "Reactivate / Delete"}</button>
+        </td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+}
+
+
+async function runHoldingLifecycle(kind, recordId, isActive) {
+  const choices = isActive
+    ? "Type DEACTIVATE to preserve the record, or DELETE for permanent deletion."
+    : "Type ACTIVATE to restore the record, or DELETE for permanent deletion.";
+  const action = window.prompt(choices);
+  if (!action) return;
+
+  const normalized = action.trim().toUpperCase();
+  const allowed = isActive ? ["DEACTIVATE", "DELETE"] : ["ACTIVATE", "DELETE"];
+  if (!allowed.includes(normalized)) {
+    holdingMessage("No action taken. Enter one of the requested words.", true);
+    return;
+  }
+
+  const label = kind === "employee" ? "employee" :
+    kind === "subsidiary" ? "subsidiary" : "shared client";
+  if (!window.confirm(
+    normalized === "DELETE"
+      ? `Permanently delete this ${label}? This cannot be undone.`
+      : `${normalized === "ACTIVATE" ? "Reactivate" : "Deactivate"} this ${label}?`
+  )) return;
+
+  const base = kind === "employee"
+    ? `/api/holding-admin/employees/${recordId}/lifecycle`
+    : kind === "subsidiary"
+      ? `/api/holding-admin/subsidiaries/${recordId}/lifecycle`
+      : `/api/holding-admin/clients/${recordId}/lifecycle`;
+
+  try {
+    const result = await api(base, {
+      method: "POST",
+      body: JSON.stringify({ Action: normalized.toLowerCase() })
+    });
+    holdingMessage(result.message || `${label} ${normalized.toLowerCase()}d.`);
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage(`Could not ${normalized.toLowerCase()} ${label}: ${e.message}`, true);
+  }
+}
+
+function showHoldingSubsidiaryEditPanel(companyId) {
+  const item = holdingOverview.subsidiaries.find(
+    x => Number(x.CompanyID) === Number(companyId)
+  );
+  if (!item) return holdingMessage("Subsidiary not found.", true);
+  hideHoldingForms();
+  holdingEditingSubsidiaryId = Number(companyId);
+  document.getElementById("holdingEditSubsidiaryName").value = item.CompanyName || "";
+  document.getElementById("holdingEditSubsidiaryCode").value = item.CompanyCode || "";
+  document.getElementById("holdingSubsidiaryEditPanel").style.display = "block";
+}
+
+function cancelHoldingSubsidiaryEdit() {
+  holdingEditingSubsidiaryId = null;
+  const form = document.getElementById("holdingSubsidiaryEditForm");
+  if (form) form.reset();
+  const panel = document.getElementById("holdingSubsidiaryEditPanel");
+  if (panel) panel.style.display = "none";
+}
+
+async function updateHoldingSubsidiary(event) {
+  event.preventDefault();
+  if (!holdingEditingSubsidiaryId) return;
+  const payload = {
+    CompanyName: document.getElementById("holdingEditSubsidiaryName").value.trim(),
+    CompanyCode: document.getElementById("holdingEditSubsidiaryCode").value.trim()
+  };
+  try {
+    await api(`/api/holding-admin/subsidiaries/${holdingEditingSubsidiaryId}`, {
+      method: "PATCH", body: JSON.stringify(payload)
+    });
+    cancelHoldingSubsidiaryEdit();
+    holdingMessage("Subsidiary updated.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not update subsidiary: " + e.message, true);
+  }
+}
+
+function showHoldingClientEditPanel(clientId) {
+  const item = holdingOverview.clients.find(
+    x => Number(x.ClientID) === Number(clientId)
+  );
+  if (!item) return holdingMessage("Shared client not found.", true);
+  hideHoldingForms();
+  holdingEditingClientId = Number(clientId);
+
+  const fields = {
+    holdingEditClientName: "CustomerName",
+    holdingEditClientIDHonorary: "IDHonorary",
+    holdingEditClientContact: "Contact",
+    holdingEditClientEmail: "Email",
+    holdingEditClientPhone: "Phone",
+    holdingEditClientPhone2: "Phone2",
+    holdingEditClientAddress: "Address",
+    holdingEditClientBuilding: "Building",
+    holdingEditClientStreet: "Street",
+    holdingEditClientCity: "City",
+    holdingEditClientRegion: "Region",
+    holdingEditClientCountry: "Country",
+    holdingEditClientNationality: "Nationality",
+    holdingEditClientType: "ClientType",
+    holdingEditClientTeamLeader: "TeamLeader",
+    holdingEditClientIndustryID: "IndustryID"
+  };
+  Object.entries(fields).forEach(([elementId, key]) => {
+    const input = document.getElementById(elementId);
+    if (input) input.value = item[key] == null ? "" : item[key];
+  });
+  document.getElementById("holdingClientEditPanel").style.display = "block";
+}
+
+function cancelHoldingClientEdit() {
+  holdingEditingClientId = null;
+  const form = document.getElementById("holdingClientEditForm");
+  if (form) form.reset();
+  const panel = document.getElementById("holdingClientEditPanel");
+  if (panel) panel.style.display = "none";
+}
+
+async function updateHoldingSharedClient(event) {
+  event.preventDefault();
+  if (!holdingEditingClientId) return;
+  const value = id => document.getElementById(id).value.trim();
+  const industry = value("holdingEditClientIndustryID");
+  const payload = {
+    CustomerName: value("holdingEditClientName"),
+    IDHonorary: value("holdingEditClientIDHonorary") || null,
+    Contact: value("holdingEditClientContact") || null,
+    Email: value("holdingEditClientEmail") || null,
+    Phone: value("holdingEditClientPhone") || null,
+    Phone2: value("holdingEditClientPhone2") || null,
+    Address: value("holdingEditClientAddress") || null,
+    Building: value("holdingEditClientBuilding") || null,
+    Street: value("holdingEditClientStreet") || null,
+    City: value("holdingEditClientCity") || null,
+    Region: value("holdingEditClientRegion") || null,
+    Country: value("holdingEditClientCountry") || null,
+    Nationality: value("holdingEditClientNationality") || null,
+    ClientType: value("holdingEditClientType") || null,
+    TeamLeader: value("holdingEditClientTeamLeader") || null,
+    IndustryID: industry ? Number(industry) : null
+  };
+  try {
+    await api(`/api/holding-admin/clients/${holdingEditingClientId}`, {
+      method: "PATCH", body: JSON.stringify(payload)
+    });
+    cancelHoldingClientEdit();
+    holdingMessage("Shared client updated.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not update shared client: " + e.message, true);
+  }
+}
+
+async function createHoldingSubsidiary(event) {
+  event.preventDefault();
+  try {
+    const CompanyName = document.getElementById("holdingSubsidiaryName").value.trim();
+    const CompanyCode = document.getElementById("holdingSubsidiaryCode").value.trim().toUpperCase();
+    await api("/api/holding-admin/subsidiaries", {
+      method: "POST", body: JSON.stringify({ CompanyName, CompanyCode })
+    });
+    event.target.reset();
+    hideHoldingForms();
+    holdingMessage("Subsidiary created.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not create subsidiary: " + e.message, true);
+  }
+}
+
+async function createHoldingEmployee(event) {
+  event.preventDefault();
+  const CompanyIDs = Array.from(
+    document.querySelectorAll('input[name="holdingEmployeeCompany"]:checked')
+  ).map(input => Number(input.value));
+  if (!CompanyIDs.length) {
+    holdingMessage("Select at least one subsidiary for this employee.", true);
+    return;
+  }
+  try {
+    const payload = {
+      EmployeeName: document.getElementById("holdingEmployeeName").value.trim(),
+      Username: document.getElementById("holdingEmployeeUsername").value.trim(),
+      Password: document.getElementById("holdingEmployeePassword").value,
+      CompanyIDs
+    };
+    await api("/api/holding-admin/employees", {
+      method: "POST", body: JSON.stringify(payload)
+    });
+    event.target.reset();
+    hideHoldingForms();
+    holdingMessage("Employee created and assigned to the selected subsidiaries.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not create employee: " + e.message, true);
+  }
+}
+
+function showHoldingEmployeeEditPanel(employeeId) {
+  const employee = holdingOverview.employees.find(
+    item => Number(item.EmployeeID) === Number(employeeId)
+  );
+  if (!employee) {
+    holdingMessage("Employee could not be found in the holding list.", true);
+    return;
+  }
+
+  hideHoldingForms();
+  hideEmployeeAccessPanel();
+
+  holdingEditingEmployeeId = Number(employee.EmployeeID);
+  document.getElementById("holdingEditEmployeeName").value =
+    employee.EmployeeName || "";
+  document.getElementById("holdingEditEmployeeUsername").value =
+    employee.Username || "";
+  document.getElementById("holdingEditEmployeePassword").value = "";
+
+  const panel = document.getElementById("holdingEmployeeEditPanel");
+  if (panel) panel.style.display = "block";
+}
+
+function cancelHoldingEmployeeEdit() {
+  hideHoldingForms();
+  const form = document.getElementById("holdingEmployeeEditForm");
+  if (form) form.reset();
+}
+
+async function updateHoldingEmployee(event) {
+  event.preventDefault();
+  if (!holdingEditingEmployeeId) return;
+
+  const payload = {
+    EmployeeName: document.getElementById("holdingEditEmployeeName").value.trim(),
+    Username: document.getElementById("holdingEditEmployeeUsername").value.trim()
+  };
+  const password =
+    document.getElementById("holdingEditEmployeePassword").value;
+  if (password) payload.Password = password;
+
+  try {
+    await api(`/api/holding-admin/employees/${holdingEditingEmployeeId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    });
+
+    cancelHoldingEmployeeEdit();
+    holdingMessage("Employee profile updated. Subsidiary access and roles were preserved.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not update employee: " + e.message, true);
+  }
+}
+
+function showEmployeeAccessPanel(employeeId, employeeName) {
+  hideHoldingForms();
+  holdingSelectedEmployeeId = Number(employeeId);
+  const panel = document.getElementById("holdingEmployeeAccessPanel");
+  const title = document.getElementById("holdingAccessEmployeeTitle");
+  const select = document.getElementById("holdingAccessCompany");
+  if (!panel || !select) return;
+  title.textContent = "Assign " + employeeName + " to another subsidiary";
+  select.innerHTML = holdingOverview.subsidiaries
+    .filter(s => Number(s.IsActive) === 1)
+    .map(s => `<option value="${Number(s.CompanyID)}">${holdingEscape(s.CompanyName)}</option>`)
+    .join("");
+  panel.style.display = "block";
+}
+
+function hideEmployeeAccessPanel() {
+  const panel = document.getElementById("holdingEmployeeAccessPanel");
+  if (panel) panel.style.display = "none";
+  holdingSelectedEmployeeId = null;
+}
+
+async function addHoldingEmployeeAccess() {
+  if (!holdingSelectedEmployeeId) return;
+  const companyId = Number(document.getElementById("holdingAccessCompany").value);
+  if (!companyId) return;
+  try {
+    await api(`/api/holding-admin/employees/${holdingSelectedEmployeeId}/access`, {
+      method: "POST", body: JSON.stringify({ CompanyID: companyId })
+    });
+    hideEmployeeAccessPanel();
+    holdingMessage("Subsidiary access added.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not assign subsidiary access: " + e.message, true);
+  }
+}
+
+async function grantHoldingSubsidiaryAdmin(employeeId, companyId) {
+  if (!confirm("Grant this employee subsidiary administrator privileges for this subsidiary?")) return;
+  try {
+    await api(`/api/holding-admin/employees/${employeeId}/subsidiaries/${companyId}/role`, {
+      method: "PUT",
+      body: JSON.stringify({ RoleCode: "subsidiary_administrator" })
+    });
+    holdingMessage("Subsidiary administrator role granted.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not grant subsidiary administrator role: " + e.message, true);
+  }
+}
+
+async function createHoldingSharedClient(event) {
+  event.preventDefault();
+  const value = id => document.getElementById(id).value.trim();
+  const payload = {
+    CustomerName: value("holdingClientName"),
+    Contact: value("holdingClientContact") || null,
+    Email: value("holdingClientEmail") || null,
+    Phone: value("holdingClientPhone") || null,
+    Phone2: value("holdingClientPhone2") || null,
+    Address: value("holdingClientAddress") || null,
+    Building: value("holdingClientBuilding") || null,
+    Street: value("holdingClientStreet") || null,
+    City: value("holdingClientCity") || null,
+    Region: value("holdingClientRegion") || null,
+    Country: value("holdingClientCountry") || null,
+    Nationality: value("holdingClientNationality") || null,
+    ClientType: value("holdingClientType") || null,
+    TeamLeader: value("holdingClientTeamLeader") || null
+  };
+  try {
+    await api("/api/holding-admin/clients", {
+      method: "POST", body: JSON.stringify(payload)
+    });
+    event.target.reset();
+    hideHoldingForms();
+    holdingMessage("Tenant-shared client created.");
+    await loadHoldingOverview();
+  } catch (e) {
+    holdingMessage("Could not create shared client: " + e.message, true);
+  }
+}
+
 // ============================================================
 // BOOTSTRAP
 // ============================================================
 
 if (token) {
-  api("/api/me")
-    .then(user => {
-      who.textContent = user.EmployeeName + (user.Classification ? ` (${user.Classification})` : "");
-      const role = (user.Classification || "").toLowerCase();
-      const hasAdminRights = role === "administrator" || role === "managing partner";
-      document.getElementById("btnAdminPanel").style.display = hasAdminRights ? "inline-block" : "none";
-      document.getElementById("btnDownloadLogs").style.display = (role === "team leader" || hasAdminRights) ? "inline-block" : "none";
-      document.getElementById("loginContainer").style.display = "none";
-      document.getElementById("app").style.display = "block";
-      return checkActiveTimer().then(() => loadMe());
-    })
-    .catch(() => {
-      localStorage.removeItem("token");
-      token = "";
-    });
+  (async () => {
+    // Holding sessions have no operational CompanyID. Restore them
+    // through the dedicated holding-context endpoint first.
+    try {
+      const holdingUser = await api("/api/me/holding");
+      await openHoldingDashboard(holdingUser);
+      return;
+    } catch (holdingError) {
+      if (holdingError.status === 401) {
+        localStorage.removeItem("token");
+        token = "";
+        return;
+      }
+      if (holdingError.status !== 403) {
+        console.error("Holding session restoration failed:", holdingError);
+        return;
+      }
+    }
+
+    try {
+      const user = await api("/api/me");
+      await openEmployeeApplication(user);
+      return;
+
+    } catch (e) {
+      if (e.status === 401) {
+        localStorage.removeItem("token");
+        token = "";
+        return;
+      }
+
+      if (e.status !== 403) {
+        console.error("Session restoration failed:", e);
+        return;
+      }
+    }
+
+    // A pending authenticated session cannot access /api/me
+    // until the employee selects a working company.
+    try {
+      const result = await api("/api/auth/company-options");
+      showCompanySelection(result.companies || []);
+
+    } catch (optionsError) {
+      // The session may have been completed in another browser tab.
+      if (optionsError.status === 409) {
+        try {
+          const user = await api("/api/me");
+          await openEmployeeApplication(user);
+          return;
+
+        } catch (retryError) {
+          if (retryError.status === 401) {
+            localStorage.removeItem("token");
+            token = "";
+          } else {
+            console.error("Session restoration retry failed:", retryError);
+          }
+          return;
+        }
+      }
+
+      if (optionsError.status === 401) {
+        localStorage.removeItem("token");
+        token = "";
+      } else {
+        console.error("Company options could not be restored:", optionsError);
+      }
+    }
+  })();
 }
 function hideMainViews() {
     const views = [
         "homeDashboard",
+        "holdingDashboard",
         "listView",
         "tableView",
         "missionView",
