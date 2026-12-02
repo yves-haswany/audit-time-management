@@ -62,3 +62,18 @@ holding_auth_functions.txt
 holding_dashboard_lifecycle_ui_tests.txt
 migration_rehearsal_after_integrity_fix_20261201.txt
 migration_source_review_20261201_131341.txt
+
+# Local-only inspection and development workspace
+inspection_phase1/
+apply_client_update_scope_fix.py
+inspect_app_source_delete_constraints.py
+inspect_client_test_fixtures.py
+inspect_client_tests.py
+inspect_deactivation_safeguards.py
+install_deactivation_safeguards.py
+install_operational_triggers.py
+verify_client_update_scope_fix.py
+
+# Temporary PowerShell inspection files
+*-Filter*
+*t *NEW HOLDING ADMIN ROUTE*
