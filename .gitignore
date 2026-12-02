@@ -77,3 +77,6 @@ verify_client_update_scope_fix.py
 # Temporary PowerShell inspection files
 *-Filter*
 *t *NEW HOLDING ADMIN ROUTE*
+
+# Local-only inspection and test workspace
+inspection_phase1/
